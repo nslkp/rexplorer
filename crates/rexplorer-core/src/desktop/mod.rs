@@ -4,6 +4,7 @@
 //! Everything here works next to `explorer.exe` and leaves no trace once the process ends.
 
 pub mod apps;
+pub mod capture;
 pub mod keyboard;
 pub mod status;
 pub mod surface;

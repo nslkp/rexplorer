@@ -62,6 +62,7 @@ pub struct GlassContextMenu<'a, Message> {
     items: Vec<MenuItem>,
     on_select: Box<dyn Fn(ActionId) -> Message + 'a>,
     open_generation: u64,
+    openness: Option<f32>,
     width: Length,
 }
 
@@ -78,8 +79,16 @@ impl<'a, Message> GlassContextMenu<'a, Message> {
             items: items.to_vec(),
             on_select: Box::new(on_select),
             open_generation: 0,
+            openness: None,
             width: Length::Fixed(DEFAULT_WIDTH),
         }
+    }
+
+    /// Drives the opening from outside, from `0.0` (hidden) to `1.0`, which also allows closing.
+    #[must_use]
+    pub fn openness(mut self, t: f32) -> Self {
+        self.openness = Some(t);
+        self
     }
 
     /// Sets an open generation token — incrementing this replays the `0.95 -> 1.0` spring open.
@@ -292,7 +301,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for GlassContextMenu<'_, Me
         }
 
         let state = tree.state.downcast_ref::<MenuState>();
-        let open = state.open_t.value.clamp(0.0, 1.0);
+        let open = self.openness.unwrap_or(state.open_t.value).clamp(0.0, 1.0);
         if open <= 0.01 {
             return;
         }

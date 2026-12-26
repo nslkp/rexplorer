@@ -1,20 +1,27 @@
 //! Background threads feeding the interface, which never waits for Windows itself.
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iced::Task;
 use iced::futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use iced::widget::image;
 use rexplorer_core::context_menu::{self, RightClickInterceptor};
 use rexplorer_core::desktop::apps;
+use rexplorer_core::desktop::capture::{Mirror, ScreenImage};
 use rexplorer_core::desktop::keyboard::{Shortcut, ShortcutListener, ShortcutSet};
 use rexplorer_core::desktop::status::{self, Battery, Clock, Network, Volume};
-use rexplorer_core::desktop::windows::{OpenWindow, WindowTracker, is_fullscreen};
+use rexplorer_core::desktop::surface::{self, ScreenRect};
+use rexplorer_core::desktop::windows::{
+    OpenWindow, WindowTracker, is_fullscreen, is_moving_window,
+};
 use rexplorer_core::dwm::WindowHandle;
 use rexplorer_core::i18n::Language;
 
+use crate::app::Panel;
 use crate::catalog::IconSource;
 
 /// Pixels of the loaded icons: sharp up to 200 % scaling.
@@ -78,6 +85,154 @@ pub fn watch(&(language, seconds): &(Language, bool)) -> UnboundedReceiver<Event
         });
     });
     receiver
+}
+
+/// A frame was announced and the interface has not drawn it yet.
+static FRAME_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Ticks once per frame of the screen, for as long as something moves.
+///
+/// One clock for all the windows: waiting for the screen in each of them would divide the frame
+/// rate by their number.
+pub fn frames() -> UnboundedReceiver<Instant> {
+    let (sender, receiver) = unbounded();
+    FRAME_PENDING.store(false, Ordering::Release);
+    thread::spawn(move || {
+        let mut skipped = 0;
+        while !sender.is_closed() {
+            surface::wait_for_frame();
+            // A late interface skips frames instead of piling them up. The limit covers a frame
+            // lost with a previous clock.
+            if FRAME_PENDING.swap(true, Ordering::AcqRel) && skipped < 15 {
+                skipped += 1;
+                continue;
+            }
+            skipped = 0;
+            if sender.unbounded_send(Instant::now()).is_err() {
+                return;
+            }
+        }
+    });
+    receiver
+}
+
+/// Lets [`frames`] announce the next one.
+pub fn frame_received() {
+    FRAME_PENDING.store(false, Ordering::Release);
+}
+
+/// What the pictures behind the panels must show.
+#[derive(Debug, Clone, Copy)]
+pub enum Watch {
+    /// Leaves one more window out of every picture.
+    Hide(WindowHandle),
+    Start(Panel, ScreenRect),
+    Stop(Panel),
+}
+
+/// Pictures that changed. `None` when Windows gives none.
+pub type Pictures = Vec<(Panel, Option<ScreenImage>)>;
+
+/// Pictures were sent and the interface has not used them yet.
+static PICTURES_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Lets the thread of [`glass`] send the next pictures.
+pub fn pictures_received() {
+    PICTURES_PENDING.store(false, Ordering::Release);
+}
+
+/// Films what lies behind the panels, windows and animated wallpaper included.
+pub fn glass() -> (mpsc::Sender<Watch>, UnboundedReceiver<Pictures>) {
+    /// Pause between two looks: enough for an animated wallpaper, without redrawing all the time.
+    const CALM: Duration = Duration::from_millis(50);
+
+    struct View {
+        area: ScreenRect,
+        last: Option<ScreenImage>,
+        sent: bool,
+    }
+
+    let (orders, inbox) = mpsc::channel();
+    let (sender, receiver) = unbounded();
+    thread::spawn(move || {
+        let mut hidden = Vec::new();
+        let mut views: HashMap<Panel, View> = HashMap::new();
+        // One for all the panels: Windows does not reliably grant several.
+        let mut mirror: Option<Mirror> = None;
+        let mut next = None;
+        loop {
+            // Sleeps until the next order when there is nothing to film.
+            let first = if views.is_empty() {
+                match inbox.recv() {
+                    Ok(order) => Some(order),
+                    Err(_) => return,
+                }
+            } else {
+                next.take()
+            };
+            for order in first.into_iter().chain(inbox.try_iter()) {
+                match order {
+                    Watch::Hide(window) => {
+                        hidden.push(window);
+                        if let Some(mirror) = &mut mirror {
+                            mirror.hide(&hidden);
+                        }
+                    }
+                    Watch::Start(panel, area) => {
+                        if mirror.is_none() {
+                            mirror = Mirror::new(&hidden)
+                                .inspect_err(|err| tracing::warn!(%err, "No picture for the glass"))
+                                .ok();
+                        }
+                        let view = View {
+                            area,
+                            last: None,
+                            sent: false,
+                        };
+                        views.insert(panel, view);
+                    }
+                    Watch::Stop(panel) => {
+                        views.remove(&panel);
+                    }
+                }
+            }
+            if sender.is_closed() {
+                return;
+            }
+            // The interface sets the pace: a late one gets fewer pictures, not a queue.
+            if PICTURES_PENDING.load(Ordering::Acquire) {
+                surface::wait_for_frame();
+                continue;
+            }
+            let mut pictures = Vec::new();
+            // A panel waiting to open does not wait for the pictures of the others.
+            let urgent = views.values().any(|view| !view.sent);
+            for (panel, view) in &mut views {
+                if urgent && view.sent {
+                    continue;
+                }
+                let image = mirror.as_mut().and_then(|mirror| mirror.look(view.area));
+                if !view.sent || (image.is_some() && image != view.last) {
+                    view.sent = true;
+                    view.last.clone_from(&image);
+                    pictures.push((*panel, image));
+                }
+            }
+            if !pictures.is_empty() {
+                PICTURES_PENDING.store(true, Ordering::Release);
+                if sender.unbounded_send(pictures).is_err() {
+                    return;
+                }
+            }
+            // A window dragged behind the glass must not lag in it.
+            if is_moving_window() {
+                surface::wait_for_frame();
+            } else {
+                next = inbox.recv_timeout(CALM).ok();
+            }
+        }
+    });
+    (orders, receiver)
 }
 
 /// Sends what `read` returns whenever it changes, until the interface closes.

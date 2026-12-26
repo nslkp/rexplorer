@@ -1,33 +1,45 @@
 //! Drawing of each panel.
 
-use iced::widget::{Column, Row, column, container, image, mouse_area, space, svg, text};
+use iced::widget::{
+    Column, Row, column, container, image, mouse_area, pin, space, stack, svg, text,
+};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Size, Theme, window};
 use rexplorer_core::desktop::status::Volume;
 use rexplorer_ui::{
     ButtonVariant, DesignTokens, GlassButton, Icon, Typography, button, context_menu,
-    logo_svg_handle, search_input, slider,
+    glass_elevated, logo_svg_handle, search_input, slider,
 };
 
 use crate::Component;
 use crate::app::{Message, Panel, Shell};
 use crate::catalog::IconSource;
 
-pub const DOCK_SLOT: f32 = 54.0;
-/// Space around the dock.
-pub const DOCK_GAP: f32 = 8.0;
-const DOCK_PADDING: f32 = 7.0;
+/// Margin of the windows around their glass, where its shadow fades.
+const EDGE: f32 = 5.0;
+
+/// Room above the dock for the icons that grow and bounce.
+pub const DOCK_TOP: f32 = 20.0;
 const DOCK_HEIGHT: f32 = 68.0;
-const DOCK_ICON: f32 = 40.0;
+/// Height of the strip of screen the dock takes.
+pub const DOCK_STRIP: f32 = DOCK_TOP + DOCK_HEIGHT + 8.0;
+/// Room for the longest label of a dock icon.
+pub const HINT_WIDTH: f32 = 340.0;
+pub const HINT_HEIGHT: f32 = 36.0;
+/// Largest height the search and the control center can reach.
+pub const POPUP_MAX_HEIGHT: f32 = 400.0;
+const BAR_BLEED: f32 = 48.0;
+const DOCK_RADIUS: f32 = 22.0;
+const POPUP_RADIUS: f32 = 22.0;
 
 pub const MAX_RESULTS: usize = 7;
 const RESULT_HEIGHT: f32 = 44.0;
-const SEARCH_PADDING: f32 = 12.0;
+const SEARCH_PADDING: f32 = 12.0 + EDGE;
 const SEARCH_FIELD: f32 = 36.0;
 
 const TILE_WIDTH: f32 = 112.0;
-const SWITCHER_PADDING: f32 = 14.0;
+const SWITCHER_PADDING: f32 = 14.0 + EDGE;
 
-const CONTROL_PADDING: f32 = 14.0;
+const CONTROL_PADDING: f32 = 14.0 + EDGE;
 const CONTROL_GAP: f32 = 10.0;
 const TILE_HEIGHT: f32 = 54.0;
 const LEVEL_HEIGHT: f32 = 34.0;
@@ -36,14 +48,6 @@ const ACTIONS_HEIGHT: f32 = 36.0;
 #[allow(clippy::cast_precision_loss)] // Counts of icons and rows.
 const fn count(value: usize) -> f32 {
     value as f32
-}
-
-pub fn dock_size(entries: usize) -> Size {
-    Size::new(count(entries) * DOCK_SLOT + 2.0 * DOCK_PADDING, DOCK_HEIGHT)
-}
-
-pub fn dock_slot_x(index: usize) -> f32 {
-    DOCK_PADDING + count(index) * DOCK_SLOT
 }
 
 pub fn search_size(shell: &Shell) -> Size {
@@ -83,30 +87,58 @@ pub fn control_size(shell: &Shell) -> Size {
 }
 
 pub fn panel(shell: &Shell, id: window::Id) -> Element<'_, Message> {
-    let tokens = &shell.tokens;
-    let content = match shell.panel_of(id) {
-        Some(Panel::Bar) => bar(shell),
-        Some(Panel::Dock) => dock(shell),
-        Some(Panel::Hint) => container(text(shell.hint()).size(Typography::CAPTION))
-            .center(Length::Fill)
-            .into(),
-        Some(Panel::Control) if shell.is_open(Panel::Control) => control(shell),
-        Some(Panel::Search) if shell.is_open(Panel::Search) => search(shell),
-        Some(Panel::Switcher) if shell.is_open(Panel::Switcher) => switcher(shell),
-        // The menu is its own surface, drawn over a fully transparent window.
-        Some(Panel::Menu) if shell.is_open(Panel::Menu) => {
-            return context_menu(tokens, &shell.menu_items, Message::MenuAction)
-                .open_generation(shell.menu_generation)
-                .into();
-        }
-        _ => return space().into(),
+    let Some(panel) = shell.panel_of(id) else {
+        return space().into();
     };
-    let veil = tokens.window_background_color();
-    container(content)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_| container::background(Background::Color(veil)))
-        .into()
+    let tokens = shell.glass(panel);
+    let filled = |content| {
+        glass_elevated(tokens, content)
+            .padding(0.0)
+            .width(Length::Fill)
+            .height(Length::Fill)
+    };
+    let reveal = shell.reveal(panel);
+    match panel {
+        Panel::Bar => filled(bar(shell))
+            .radius(0.0)
+            .inset(0.5)
+            // One with the edges of the screen: only the bottom one is a real edge.
+            .bleed(Padding::from(BAR_BLEED).bottom(0.0))
+            .into(),
+        Panel::Dock => dock(shell),
+        Panel::Hint => container(
+            glass_elevated(
+                tokens,
+                container(text(short(shell.hint(), 44)).size(Typography::CAPTION))
+                    .center_y(Length::Fill),
+            )
+            .padding(Padding::from([0.0, 17.0]))
+            .height(Length::Fill)
+            .radius(13.0),
+        )
+        .center_x(Length::Fill)
+        .into(),
+        // The menu has its own glass.
+        Panel::Menu if shell.is_open(Panel::Menu) || reveal > 0.0 => {
+            context_menu(tokens, &shell.menu_items, Message::MenuAction)
+                .open_generation(shell.menu_generation)
+                .openness(reveal)
+                .into()
+        }
+        Panel::Control if reveal > 0.0 => filled(control(shell))
+            .radius(POPUP_RADIUS)
+            .reveal(reveal, 0.0)
+            .into(),
+        Panel::Search if shell.is_open(Panel::Search) || reveal > 0.0 => filled(search(shell))
+            .radius(POPUP_RADIUS)
+            .reveal(reveal, 0.0)
+            .into(),
+        Panel::Switcher if reveal > 0.0 => filled(switcher(shell))
+            .radius(POPUP_RADIUS)
+            .reveal(reveal, 0.5)
+            .into(),
+        _ => space().into(),
+    }
 }
 
 /// Row that follows the reading direction.
@@ -247,50 +279,52 @@ fn volume_icon(volume: Volume) -> Icon {
 
 fn dock(shell: &Shell) -> Element<'_, Message> {
     let p = shell.tokens.palette;
-    let slots = shell
-        .dock
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| {
-            let lift = shell.lift(entry);
-            let active = shell
-                .snapshot
-                .active
-                .is_some_and(|window| entry.windows.contains(&window));
-            let dot = if entry.windows.is_empty() {
-                Color::TRANSPARENT
-            } else if active {
-                p.text_primary
-            } else {
-                p.text_muted
+    let layout = shell.dock_layout();
+    let middle = shell.dock_width / 2.0;
+    let glass = glass_elevated(shell.glass(Panel::Dock), space())
+        .radius(DOCK_RADIUS)
+        .width(layout.right - layout.left + 2.0 * EDGE)
+        .height(DOCK_HEIGHT + 2.0 * EDGE);
+    let mut layers = stack![pin(glass).x(middle + layout.left - EDGE).y(DOCK_TOP - EDGE)]
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+    for (entry, place) in shell.dock.iter().zip(&layout.places) {
+        let center = middle + place.center;
+        layers = layers.push(
+            pin(picture(shell, &entry.icon, place.size))
+                .x(center - place.size / 2.0)
+                .y(DOCK_TOP + DOCK_HEIGHT - 13.0 - place.size - place.rise),
+        );
+        if place.mark > 0.05 {
+            let (dot, active) = (4.0 * place.mark.min(1.0), (place.mark - 1.0).max(0.0));
+            // The active application gets a longer, brighter mark.
+            let width = dot + 9.0 * active;
+            let color = Color {
+                a: p.text_muted.a + (p.text_primary.a - p.text_muted.a) * active.min(1.0),
+                ..p.text_primary
             };
-            let icon = container(picture(shell, &entry.icon, DOCK_ICON + 7.0 * lift))
-                .center_x(Length::Fill)
-                .align_bottom(Length::Fill)
-                .padding(Padding::ZERO.bottom(3.0 + 2.0 * lift));
-            let dot = container(space().width(4.0).height(4.0)).style(move |_| container::Style {
-                background: Some(Background::Color(dot)),
-                border: Border {
-                    radius: 2.0.into(),
-                    ..Border::default()
-                },
-                ..container::Style::default()
-            });
-            mouse_area(
-                container(column![icon, dot].align_x(Alignment::Center))
-                    .width(DOCK_SLOT)
-                    .height(Length::Fill)
-                    .padding(Padding::ZERO.bottom(5.0)),
-            )
-            .on_enter(Message::DockEnter(index))
-            .on_exit(Message::DockLeave(index))
-            .on_press(Message::DockPress(index))
-            .on_right_press(Message::DockMenu(index))
-            .into()
-        })
-        .collect();
-    container(line(shell, slots))
-        .padding(Padding::from([0.0, DOCK_PADDING]))
+            let mark =
+                container(space().width(width).height(dot)).style(move |_| container::Style {
+                    background: Some(Background::Color(color)),
+                    border: Border {
+                        radius: (dot / 2.0).into(),
+                        ..Border::default()
+                    },
+                    ..container::Style::default()
+                });
+            layers = layers.push(
+                pin(mark)
+                    .x(center - width / 2.0)
+                    .y(DOCK_TOP + DOCK_HEIGHT - 7.0 - dot / 2.0),
+            );
+        }
+    }
+    mouse_area(layers)
+        .on_move(Message::DockMove)
+        .on_exit(Message::DockLeave)
+        .on_press(Message::DockPress)
+        .on_right_press(Message::DockMenu)
         .into()
 }
 

@@ -85,6 +85,18 @@ impl BackdropTexture {
         }
     }
 
+    /// Wraps a picture of what lies behind a surface (`width * height` RGBA8 pixels).
+    #[must_use]
+    pub fn from_pixels(width: u32, height: u32, rgba: Arc<[u8]>) -> Self {
+        Self {
+            id: NEXT_TEXTURE_ID.fetch_add(1, Ordering::Relaxed),
+            width,
+            height,
+            rgba,
+            label: String::new(),
+        }
+    }
+
     /// Loads the user's current desktop wallpaper, or a built-in scene when there is none.
     ///
     /// Decodes a full-size image: run it off the UI thread.

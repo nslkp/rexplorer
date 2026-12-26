@@ -17,10 +17,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
-    PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WM_CLOSE,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    EnumWindows, GUI_INMOVESIZE, GUITHREADINFO, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow,
+    GetGUIThreadInfo, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostMessageW, SW_MINIMIZE,
+    SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -88,6 +88,17 @@ impl WindowTracker {
         self.last_active
             .filter(|handle| open.iter().any(|window| window.handle == *handle))
     }
+}
+
+/// Whether the user is dragging or resizing a window right now.
+#[must_use]
+pub fn is_moving_window() -> bool {
+    let mut info = GUITHREADINFO {
+        cbSize: u32::try_from(size_of::<GUITHREADINFO>()).unwrap_or_default(),
+        ..GUITHREADINFO::default()
+    };
+    // SAFETY: `info` is a valid, sized out-pointer. Thread 0 stands for the active window's.
+    unsafe { GetGUIThreadInfo(0, &raw mut info) }.is_ok() && info.flags.contains(GUI_INMOVESIZE)
 }
 
 /// `true` when `window` fills the whole primary screen, like a game or a video, rather than being

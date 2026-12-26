@@ -1,7 +1,7 @@
 //! Unified GPU *liquid glass* surface renderer shared by EVERY widget in `rexplorer-ui`.
 //!
 //! Uses a single shared `wgpu::RenderPipeline` with a dynamic uniform buffer ring (`512` slots per
-//! frame, reset in [`Pipeline::trim`]) and one cached GPU backdrop texture so panels, buttons,
+//! frame, reset in [`Pipeline::trim`]) and a few cached GPU backdrop textures so panels, buttons,
 //! slider droplets, toggle thumbs, segmented active pills, inputs, and context menus all refract
 //! the exact live backdrop behind their current screen coordinates at 60–144 FPS.
 
@@ -22,6 +22,10 @@ use crate::tokens::DesignTokens;
 const WGSL_SOURCE: &str = include_str!("shaders/glass_surface.wgsl");
 const UNIFORM_SIZE_BYTES: u64 = 128;
 const MAX_SURFACES_PER_FRAME: u32 = 512;
+/// Backdrops kept on the GPU: windows sharing the renderer each have their own.
+const MAX_BACKDROPS: usize = 10;
+/// Stands for the ambient gradient used when a surface has no backdrop.
+const DEFAULT_BACKDROP: u64 = u64::MAX;
 
 /// Picks a backdrop texture format matching the encoding of the render target.
 ///
@@ -363,6 +367,12 @@ pub struct GlassSurfacePrimitive {
     slot: Arc<AtomicU32>,
 }
 
+struct UploadedBackdrop {
+    id: u64,
+    aspect: f32,
+    bind_group: wgpu::BindGroup,
+}
+
 /// Shared `wgpu` render pipeline using a dynamic uniform buffer ring (up to 512 surfaces/frame).
 pub struct GlassSurfacePipeline {
     pipeline: wgpu::RenderPipeline,
@@ -371,13 +381,16 @@ pub struct GlassSurfacePipeline {
     stride: u32,
     next_slot: u32,
     sampler: wgpu::Sampler,
-    bind_group: Option<wgpu::BindGroup>,
-    uploaded_backdrop_id: u64,
-    uploaded_aspect: f32,
+    /// Oldest first.
+    backdrops: Vec<UploadedBackdrop>,
     texture_format: wgpu::TextureFormat,
 }
 
 impl GlassSurfacePipeline {
+    fn uploaded(&self, id: u64) -> Option<&UploadedBackdrop> {
+        self.backdrops.iter().find(|backdrop| backdrop.id == id)
+    }
+
     fn upload_texture(
         &mut self,
         device: &wgpu::Device,
@@ -444,16 +457,20 @@ impl GlassSurfacePipeline {
             ],
         });
 
-        self.bind_group = Some(bind_group);
-        self.uploaded_backdrop_id = id;
-        #[allow(clippy::cast_precision_loss)]
-        {
-            self.uploaded_aspect = width as f32 / height.max(1) as f32;
+        if self.backdrops.len() >= MAX_BACKDROPS {
+            self.backdrops.remove(0);
         }
+        #[allow(clippy::cast_precision_loss)]
+        let aspect = width as f32 / height.max(1) as f32;
+        self.backdrops.push(UploadedBackdrop {
+            id,
+            aspect,
+            bind_group,
+        });
     }
 
     fn ensure_default_environment(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        if self.bind_group.is_some() {
+        if self.uploaded(DEFAULT_BACKDROP).is_some() {
             return;
         }
         // Subtle 128×128 ambient environment gradient when no explicit wallpaper is set.
@@ -475,7 +492,7 @@ impl GlassSurfacePipeline {
                 rgba[idx..idx + 4].copy_from_slice(&[red, green, blue, 255]);
             }
         }
-        self.upload_texture(device, queue, u64::MAX, width, height, &rgba);
+        self.upload_texture(device, queue, DEFAULT_BACKDROP, width, height, &rgba);
     }
 }
 
@@ -588,9 +605,7 @@ impl Pipeline for GlassSurfacePipeline {
             stride,
             next_slot: 0,
             sampler,
-            bind_group: None,
-            uploaded_backdrop_id: 0,
-            uploaded_aspect: 16.0 / 10.0,
+            backdrops: Vec::new(),
             texture_format: backdrop_format(format),
         }
     }
@@ -612,7 +627,7 @@ impl Primitive for GlassSurfacePrimitive {
         viewport: &Viewport,
     ) {
         if let Some(tex) = &self.spec.backdrop {
-            if pipeline.uploaded_backdrop_id != tex.id {
+            if pipeline.uploaded(tex.id).is_none() {
                 pipeline.upload_texture(device, queue, tex.id, tex.width, tex.height, &tex.rgba);
             }
         } else {
@@ -640,12 +655,13 @@ impl Primitive for GlassSurfacePrimitive {
         let true_w = self.true_size[0] * scale;
         let true_h = self.true_size[1] * scale;
 
-        let backdrop_aspect = if self.spec.backdrop.is_some() {
-            pipeline.uploaded_aspect
-        } else {
-            // `0.0` switches the shader into true alpha-composited Live Desktop Liquid Glass mode.
-            0.0
-        };
+        // `0.0` switches the shader into true alpha-composited Live Desktop Liquid Glass mode.
+        let backdrop_aspect = self
+            .spec
+            .backdrop
+            .as_ref()
+            .and_then(|tex| pipeline.uploaded(tex.id))
+            .map_or(0.0, |backdrop| backdrop.aspect);
 
         let s = &self.spec;
         let floats: [f32; 32] = [
@@ -701,12 +717,17 @@ impl Primitive for GlassSurfacePrimitive {
     }
 
     fn draw(&self, pipeline: &Self::Pipeline, render_pass: &mut wgpu::RenderPass<'_>) -> bool {
-        let Some(bind_group) = &pipeline.bind_group else {
+        let id = self
+            .spec
+            .backdrop
+            .as_ref()
+            .map_or(DEFAULT_BACKDROP, |tex| tex.id);
+        let Some(backdrop) = pipeline.uploaded(id) else {
             return false;
         };
         let dynamic_offset = self.slot.load(Ordering::Relaxed) * pipeline.stride;
         render_pass.set_pipeline(&pipeline.pipeline);
-        render_pass.set_bind_group(0, bind_group, &[dynamic_offset]);
+        render_pass.set_bind_group(0, &backdrop.bind_group, &[dynamic_offset]);
         render_pass.draw(0..3, 0..1);
         true
     }

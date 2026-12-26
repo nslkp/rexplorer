@@ -25,6 +25,16 @@ pub enum PanelTier {
     Recessed,
 }
 
+/// Part of the opening during which only the glass appears.
+const GLASS_FIRST: f32 = 0.4;
+/// How far the content slides while opening.
+const SLIDE: f32 = 10.0;
+
+fn smooth_step(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// Custom Iced widget rendering its background with the unified GPU *liquid glass* shader.
 pub struct GlassPanel<'a, Message> {
     tokens: DesignTokens,
@@ -34,6 +44,10 @@ pub struct GlassPanel<'a, Message> {
     width: Length,
     height: Length,
     radius_override: Option<f32>,
+    inset_override: Option<f32>,
+    bleed: Padding,
+    reveal: f32,
+    reveal_from: f32,
     max_width: f32,
 }
 
@@ -58,6 +72,10 @@ impl<'a, Message> GlassPanel<'a, Message> {
             width: Length::Shrink,
             height: Length::Shrink,
             radius_override: None,
+            inset_override: None,
+            bleed: Padding::ZERO,
+            reveal: 1.0,
+            reveal_from: 0.0,
             max_width: f32::INFINITY,
         }
     }
@@ -97,6 +115,42 @@ impl<'a, Message> GlassPanel<'a, Message> {
         self
     }
 
+    /// Overrides the margin kept around the glass for its shadow.
+    #[must_use]
+    pub fn inset(mut self, inset: f32) -> Self {
+        self.inset_override = Some(inset);
+        self
+    }
+
+    /// Draws the glass past the edges of the panel, so that its rim only shows on the others. For
+    /// a bar resting against the edge of the screen.
+    #[must_use]
+    pub fn bleed(mut self, bleed: impl Into<Padding>) -> Self {
+        self.bleed = bleed.into();
+        self
+    }
+
+    /// Opens the panel: invisible at `t = 0`, complete at `t = 1`. The glass comes first, then its
+    /// content. `from` is the fixed line, from `0.0` (top edge) to `1.0` (bottom edge).
+    #[must_use]
+    pub fn reveal(mut self, t: f32, from: f32) -> Self {
+        self.reveal = t.clamp(0.0, 1.0);
+        self.reveal_from = from.clamp(0.0, 1.0);
+        self
+    }
+
+    /// Where the glass is drawn at this point of the opening.
+    fn glass_bounds(&self, bounds: Rectangle) -> Rectangle {
+        let scale = 0.92 + 0.08 * self.reveal;
+        let (width, height) = (bounds.width * scale, bounds.height * scale);
+        Rectangle {
+            x: bounds.x + (bounds.width - width) * 0.5 - self.bleed.left,
+            y: bounds.y + (bounds.height - height) * self.reveal_from - self.bleed.top,
+            width: width + self.bleed.left + self.bleed.right,
+            height: height + self.bleed.top + self.bleed.bottom,
+        }
+    }
+
     fn surface_spec(&self) -> GlassSurfaceSpec {
         let mut spec = match self.tier {
             PanelTier::Standard => {
@@ -122,6 +176,10 @@ impl<'a, Message> GlassPanel<'a, Message> {
         if let Some(r) = self.radius_override {
             spec.corner_radius = r;
         }
+        if let Some(inset) = self.inset_override {
+            spec.inset = inset;
+        }
+        spec.opacity = smooth_step(self.reveal / GLASS_FIRST);
         spec
     }
 }
@@ -230,15 +288,24 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for GlassPanel<'_, Message>
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let bounds = layout.bounds();
+        if self.reveal <= 0.01 {
+            return;
+        }
+        let bounds = self.glass_bounds(layout.bounds());
+        let spec = self.surface_spec();
         if bounds.intersects(viewport) {
-            draw_glass(renderer, bounds, viewport, cursor, self.surface_spec());
+            draw_glass(renderer, bounds, viewport, cursor, spec.clone());
         }
 
-        if let Some(child_layout) = layout.children().next() {
-            // Iced paints a layer's quads before its GPU primitives; without a layer of its own the
-            // content's separators and badges would end up underneath the glass.
-            renderer.with_layer(*viewport, |renderer| {
+        let shown = smooth_step((self.reveal - GLASS_FIRST) / (1.0 - GLASS_FIRST));
+        let Some(child_layout) = layout.children().next().filter(|_| shown > 0.0) else {
+            return;
+        };
+        // Iced paints a layer's quads before its GPU primitives; without a layer of its own the
+        // content's separators and badges would end up underneath the glass.
+        renderer.with_layer(*viewport, |renderer| {
+            let slide = (2.0 * self.reveal_from - 1.0) * SLIDE * (1.0 - shown);
+            renderer.with_translation(Vector::new(0.0, slide), |renderer| {
                 self.content.as_widget().draw(
                     &tree.children[0],
                     renderer,
@@ -250,6 +317,16 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for GlassPanel<'_, Message>
                     cursor,
                     viewport,
                 );
+            });
+        });
+        if shown < 1.0 {
+            // Iced cannot fade a whole tree. The same glass over it makes the content sink in.
+            let veil = GlassSurfaceSpec {
+                opacity: 1.0 - shown,
+                ..spec
+            };
+            renderer.with_layer(*viewport, |renderer| {
+                draw_glass(renderer, bounds, viewport, cursor, veil);
             });
         }
     }

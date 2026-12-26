@@ -86,14 +86,14 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(%err, "Could not open the window");
-            eprintln!("{}", fill(text.window_failed, err));
+            eprintln!("{}", fill(text.window_failed, &err));
             ExitCode::FAILURE
         }
     }
 }
 
 /// Puts `value` in place of the `{}` of a translated text.
-fn fill(template: &str, value: impl ToString) -> String {
+fn fill(template: &str, value: &impl ToString) -> String {
     template.replace("{}", &value.to_string())
 }
 
@@ -105,7 +105,7 @@ fn run_restore(dry_run: bool, language: Language) -> ExitCode {
         restore_windows(language)
     };
     result.unwrap_or_else(|err| {
-        eprintln!("{}", fill(text.restore_failed, err));
+        eprintln!("{}", fill(text.restore_failed, &err));
         ExitCode::FAILURE
     })
 }
@@ -138,8 +138,8 @@ fn restore_windows(language: Language) -> rexplorer_core::Result<ExitCode> {
     }
     println!("{}", fill(text.restored_shell, &report.restored_shell));
     let settings = report.restored_entries + report.deleted_entries;
-    println!("{}", fill(text.restored_settings, settings));
-    println!("{}", fill(text.removed_files, report.removed_files));
+    println!("{}", fill(text.restored_settings, &settings));
+    println!("{}", fill(text.removed_files, &report.removed_files));
     if report.failures.is_empty() {
         println!("{}", text.restore_done);
         return Ok(ExitCode::SUCCESS);

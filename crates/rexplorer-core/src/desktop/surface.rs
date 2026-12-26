@@ -2,18 +2,21 @@
 
 use std::sync::Mutex;
 
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{
-    ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA, SHAppBarMessage,
+    ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA,
+    DefSubclassProc, SHAppBarMessage, SetWindowSubclass,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GWL_STYLE, GetSystemMetrics, GetWindowLongPtrW, HWND_TOPMOST, SM_CXSCREEN,
-    SM_CYSCREEN, SPI_GETWORKAREA, SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, SystemParametersInfoW, WM_APP, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    GWL_EXSTYLE, GWL_STYLE, GetSystemMetrics, GetWindowLongPtrW, HWND_TOPMOST, PostMessageW,
+    SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, SystemParametersInfoW, WM_APP, WM_NCACTIVATE, WM_PAINT, WS_CAPTION,
+    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
+    WS_SYSMENU, WS_THICKFRAME,
 };
 use windows::core::BOOL;
 
@@ -93,6 +96,14 @@ pub fn scale(window: WindowHandle) -> f32 {
     if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
 }
 
+/// Blocks until the screen shows its next frame.
+pub fn wait_for_frame() {
+    // SAFETY: Takes no argument; only waits for the compositor.
+    if unsafe { DwmFlush() }.is_err() {
+        std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+}
+
 /// Turns `window` into a bare surface, kept out of Alt+Tab and the task bar. Without
 /// `takes_focus`, clicking it leaves the active window active.
 pub fn make_shell_window(window: WindowHandle, takes_focus: bool) {
@@ -112,7 +123,30 @@ pub fn make_shell_window(window: WindowHandle, takes_focus: bool) {
         let frame = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         SetWindowLongPtrW(hwnd, GWL_STYLE, style & !bits(frame.0) | bits(WS_POPUP.0));
+
+        // Does nothing when it is already there. Windows removes it with the window.
+        let _ = SetWindowSubclass(hwnd, Some(without_caption), 1, 0);
     }
+}
+
+/// Stops Windows from painting an old-style title bar over the window when it gains or loses the
+/// focus, which it does even without a frame.
+unsafe extern "system" fn without_caption(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    let lparam = if message == WM_NCACTIVATE {
+        // Documented value for "do not repaint the title bar".
+        LPARAM(-1)
+    } else {
+        lparam
+    };
+    // SAFETY: Forwards the message to the original window procedure.
+    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
 /// Shows `window` above the others at `rect`, without giving it the keyboard.
@@ -142,6 +176,15 @@ pub fn focus(window: WindowHandle) {
     allow_foreground_change();
     // SAFETY: Window of this process. A refusal only leaves the keyboard where it was.
     let _ = unsafe { SetForegroundWindow(window.as_hwnd()) };
+}
+
+/// Has `window` drawn before any other.
+///
+/// Windows hands out drawing turns last, and to one window at a time: one that keeps asking, like a
+/// bar with the pointer over it, can leave the others without any.
+pub fn draw_first(window: WindowHandle) {
+    // SAFETY: Queues a message without parameters for a window of this process.
+    let _ = unsafe { PostMessageW(Some(window.as_hwnd()), WM_PAINT, WPARAM(0), LPARAM(0)) };
 }
 
 /// Hides `window` without destroying it, so it reopens instantly.

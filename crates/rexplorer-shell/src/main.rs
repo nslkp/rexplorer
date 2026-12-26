@@ -7,6 +7,7 @@
 
 mod app;
 mod catalog;
+mod dock;
 mod services;
 mod view;
 
