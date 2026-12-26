@@ -1,0 +1,61 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["nslkp"]
+repository = "https://github.com/nslkp/rexplorer"
+license-file = "LICENSE"
+
+[workspace.dependencies]
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# ------------------------------------------------------------------------------
+# Build profiles
+# ------------------------------------------------------------------------------
+# Note: `[profile.test]` implicitly inherits `[profile.dev]`. Keeping them
+# aligned ensures `cargo build` and `cargo test` share the exact same compiled
+# dependency cache instead of rebuilding dependencies twice.
+
+[profile.dev]
+# Keep workspace crates unoptimized for the fastest incremental rebuilds.
+opt-level = 0
+# Line tables only: preserves full file:line panic backtraces while drastically
+# reducing compile time, link time, and `target/` disk usage (smaller PDBs).
+debug = "line-tables-only"
+incremental = true
+
+[profile.dev.package."*"]
+# Compile external crates once with optimizations and no debuginfo:
+# - Cuts `target/` disk usage heavily (no debug symbols for crates.io deps)
+# - Speeds up linking and makes dev builds run close to release speed
+# - Cached dependencies are not rebuilt when editing workspace crates
+opt-level = 2
+debug = false
+
+[profile.dev.build-override]
+# Keep build scripts and proc-macros fast to compile and light on disk.
+opt-level = 0
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+debug = false
+incremental = false
+
+[profile.dist]
+# Final distribution builds (`cargo dist` / `cargo build --profile dist`).
+inherits = "release"
+lto = "fat"
+panic = "abort"

@@ -1,0 +1,33 @@
+# Cargo workspace build & cache configuration.
+# Avoid ad-hoc `RUSTFLAGS` env overrides so Cargo's build cache is never
+# unnecessarily invalidated.
+
+[build]
+incremental = true
+rustc-wrapper = "sccache"
+dep-info-basedir = "."
+
+[env]
+# Cap local sccache disk usage (can be overridden by your system environment).
+SCCACHE_CACHE_SIZE = "5G"
+
+[cache]
+# Automatically garbage-collect unused downloaded crate caches in CARGO_HOME.
+auto-clean-frequency = "14 days"
+
+[net]
+git-fetch-with-cli = true
+
+[alias]
+cw = "check --workspace --all-targets"
+lint = "clippy --workspace --all-targets -- -D warnings"
+dist = "build --profile dist"
+
+# Fast linkers
+[target.x86_64-pc-windows-msvc]
+linker = "lld-link"
+
+# Linux — install `mold` or `lld` and uncomment if needed:
+# [target.x86_64-unknown-linux-gnu]
+# linker = "clang"
+# rustflags = ["-C", "link-arg=-fuse-ld=mold"]

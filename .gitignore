@@ -1,0 +1,11 @@
+# Build artifacts
+/target
+**/*.rs.bk
+*.pdb
+
+# Uncomment if this workspace only contains libraries
+# Cargo.lock
+
+# OS files
+.DS_Store
+Thumbs.db
