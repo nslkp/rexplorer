@@ -17,10 +17,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GUI_INMOVESIZE, GUITHREADINFO, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow,
-    GetGUIThreadInfo, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostMessageW, SW_MINIMIZE,
-    SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    EnumWindows, GUI_INMOVESIZE, GUITHREADINFO, GW_OWNER, GWL_EXSTYLE, GWL_STYLE,
+    GetForegroundWindow, GetGUIThreadInfo, GetWindow, GetWindowLongPtrW, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostMessageW,
+    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WM_CLOSE,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -131,6 +132,40 @@ pub fn activate(window: WindowHandle) {
         }
         let _ = SetForegroundWindow(hwnd);
     }
+}
+
+/// What the user can do to the size of `window`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sizing {
+    pub maximized: bool,
+    pub can_minimize: bool,
+    pub can_maximize: bool,
+}
+
+/// Reads what the title bar buttons of `window` offer.
+#[must_use]
+pub fn sizing(window: WindowHandle) -> Sizing {
+    let hwnd = window.as_hwnd();
+    // SAFETY: Read-only queries; a stale handle has no style.
+    let (style, maximized) =
+        unsafe { (GetWindowLongPtrW(hwnd, GWL_STYLE), IsZoomed(hwnd).as_bool()) };
+    let has = |bit: u32| isize::try_from(bit).is_ok_and(|bit| style & bit != 0);
+    Sizing {
+        maximized,
+        can_minimize: has(WS_MINIMIZEBOX.0),
+        can_maximize: has(WS_MAXIMIZEBOX.0),
+    }
+}
+
+/// Maximizes `window`, or gives it its former size back.
+pub fn toggle_maximized(window: WindowHandle) {
+    let command = if sizing(window).maximized {
+        SW_RESTORE
+    } else {
+        SW_MAXIMIZE
+    };
+    // SAFETY: Asynchronous request to another window; a stale handle is ignored.
+    let _ = unsafe { ShowWindowAsync(window.as_hwnd(), command) };
 }
 
 /// Minimizes `window`.

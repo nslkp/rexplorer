@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{
     ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_NOT_ACTIVE,
 };
+use windows::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+};
 use windows::Win32::System::Services::{
     ChangeServiceConfigW, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
     OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_HANDLE, SC_MANAGER_CONNECT,
@@ -26,6 +29,7 @@ use windows::core::PCWSTR;
 use crate::admin;
 use crate::backup::RegistryTarget;
 use crate::error::{CoreError, Result};
+use crate::ipc::Target;
 use crate::registry::{self, Hive, RegistryValue};
 
 /// Windows SCM service name for Rexplorer's `NT AUTHORITY\SYSTEM` background service.
@@ -34,10 +38,22 @@ pub const SERVICE_NAME: &str = "rexplorer-svc";
 /// Human-readable display name for the Windows service.
 pub const SERVICE_DISPLAY_NAME: &str = "Rexplorer System Service";
 
+/// `HKLM` key where the service remembers the user's choices and past failures.
+pub const SERVICE_STATE_SUBKEY: &str = r"SOFTWARE\Rexplorer\Service";
+/// Value of this key that keeps where the functions of `udwm.dll` are.
+pub const DWM_SYMBOLS_VALUE: &str = "dwm-symbols";
+/// Every value of this key.
+pub const SERVICE_STATE_VALUES: [&str; 4] = [
+    Target::Dwm.name(),
+    Target::Logon.name(),
+    Target::Lock.name(),
+    DWM_SYMBOLS_VALUE,
+];
+
 /// Filename of the `user-mode` DLL injected into `dwm.exe`.
 pub const DWM_DLL_NAME: &str = "rexplorer_dwm.dll";
 
-/// Filename of the `user-mode` DLL injected into `LogonUI.exe`.
+/// Filename of the `user-mode` DLL injected into `LogonUI.exe` and `LockApp.exe`.
 pub const LOGON_DLL_NAME: &str = "rexplorer_logon.dll";
 
 /// Filename of the deployed service executable.
@@ -67,7 +83,8 @@ pub const IFEO_DEBUGGER_VALUE: &str = "Debugger";
 
 const STANDARD_RIGHTS_DELETE: u32 = 0x0001_0000;
 const START_TIMEOUT: Duration = Duration::from_secs(10);
-const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+/// Enough for the service to take its DLLs out of the system processes.
+const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Observed state of a Windows service in the Service Control Manager.
@@ -480,6 +497,37 @@ fn to_wide_null(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain(std::iter::once(0)).collect()
 }
 
+/// Build and revision of a file shipped with Windows, such as `26100.1742`. They change with every
+/// update.
+///
+/// The first half of the version is left out: Windows reports `6.2` instead of `10.0` to programs
+/// that do not declare support for Windows 10.
+#[must_use]
+pub fn file_build(path: &Path) -> Option<String> {
+    let path = to_wide_null(path.as_os_str());
+    let path = PCWSTR(path.as_ptr());
+    let mut info = std::ptr::null_mut();
+    let mut len = 0;
+    // SAFETY: `data` has the size Windows asked for, and `info` points inside it.
+    let fixed = unsafe {
+        let size = GetFileVersionInfoSizeW(path, None);
+        let mut data = vec![0_u8; usize::try_from(size).ok().filter(|&size| size > 0)?];
+        GetFileVersionInfoW(path, None, size, data.as_mut_ptr().cast()).ok()?;
+        let found = VerQueryValueW(
+            data.as_ptr().cast(),
+            windows::core::w!("\\"),
+            &raw mut info,
+            &raw mut len,
+        );
+        if !found.as_bool() || info.is_null() {
+            return None;
+        }
+        info.cast::<VS_FIXEDFILEINFO>().read_unaligned()
+    };
+    let version = fixed.dwFileVersionLS;
+    Some(format!("{}.{}", version >> 16, version & 0xFFFF))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,5 +572,13 @@ mod tests {
         assert!(!logon.exists());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_the_build_of_windows_files() {
+        let version = file_build(Path::new(r"C:\Windows\System32\udwm.dll")).unwrap();
+        let build = version.split('.').next().unwrap();
+        assert!(build.parse::<u32>().unwrap() >= 10_240, "{version}");
+        assert_eq!(file_build(Path::new(r"C:\missing.dll")), None);
     }
 }

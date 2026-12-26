@@ -91,6 +91,7 @@ pub enum Message {
     Unfocused(window::Id),
     Resized(window::Id),
     ToggleSystemMenu,
+    ToggleWindowMenu,
     ToggleControl,
     ToggleSearch,
     Pictures(Pictures),
@@ -179,7 +180,12 @@ struct PanelWindow {
 #[derive(Debug)]
 enum MenuOrigin {
     System,
-    Desktop { x: i32, y: i32 },
+    /// The active window, from its name in the top bar.
+    Window(DockEntry),
+    Desktop {
+        x: i32,
+        y: i32,
+    },
     Dock(DockEntry),
 }
 
@@ -499,6 +505,17 @@ impl Shell {
                     return Task::none();
                 }
                 return self.open_system_menu();
+            }
+            Message::ToggleWindowMenu => {
+                if self.is_open(Panel::Menu) {
+                    return self.close_popup();
+                }
+                if matches!(self.menu_origin, MenuOrigin::Window(_))
+                    && self.was_just_dismissed(Panel::Menu)
+                {
+                    return Task::none();
+                }
+                return self.open_window_menu();
             }
             Message::ToggleControl => return self.toggle(Panel::Control),
             Message::ToggleSearch => return self.toggle(Panel::Search),
@@ -825,6 +842,15 @@ impl Shell {
                 (area.x + area.width - width, area.y)
             }
             MenuOrigin::System => (area.x, area.y),
+            // Under the name, next to the logo.
+            MenuOrigin::Window(_) => {
+                let start = to_pixels(view::BAR_NAME_X, scale);
+                if self.language.is_right_to_left() {
+                    (area.x + area.width - width - start, area.y)
+                } else {
+                    (area.x + start, area.y)
+                }
+            }
             MenuOrigin::Desktop { x, y } => (*x, *y),
             MenuOrigin::Dock(entry) => {
                 let index = self.dock.iter().position(|other| other.icon == entry.icon);
@@ -1211,6 +1237,71 @@ impl Shell {
         )
     }
 
+    /// Dock entry of the active window, with that window first.
+    fn active_entry(&self) -> Option<DockEntry> {
+        let active = self.snapshot.active?;
+        let window = self
+            .snapshot
+            .windows
+            .iter()
+            .find(|window| window.handle == active)?;
+        let (label, icon) = self.catalog.describe(window);
+        let mut windows: Vec<_> = self
+            .snapshot
+            .windows
+            .iter()
+            .filter(|window| self.catalog.describe(window).1 == icon)
+            .map(|window| window.handle)
+            .collect();
+        windows.sort_by_key(|handle| *handle != active);
+        let pinned = matches!(&icon, IconSource::App(id) if self.pinned.contains(id));
+        Some(DockEntry {
+            label,
+            icon,
+            pinned,
+            windows,
+        })
+    }
+
+    fn open_window_menu(&mut self) -> Task<Message> {
+        // Nothing to act on when the desktop is active.
+        let Some(entry) = self.active_entry() else {
+            return Task::none();
+        };
+        let Some(&window) = entry.windows.first() else {
+            return Task::none();
+        };
+        let text = self.text();
+        let sizing = windows::sizing(window);
+        let mut items = Vec::new();
+        if sizing.can_minimize {
+            items.push(action("minimize", text.minimize));
+        }
+        if sizing.can_maximize {
+            let label = if sizing.maximized {
+                text.restore
+            } else {
+                text.maximize
+            };
+            items.push(action("maximize", label));
+        }
+        if self.has(Component::Dock) && matches!(entry.icon, IconSource::App(_)) {
+            items.push(if entry.pinned {
+                action("unpin", text.remove_from_dock)
+            } else {
+                action("pin", text.keep_in_dock)
+            });
+        }
+        if !items.is_empty() {
+            items.push(MenuItem::Separator);
+        }
+        items.push(action("close", text.close_app));
+        if entry.windows.len() > 1 {
+            items.push(action("close-all", text.close_all));
+        }
+        self.open_menu(MenuOrigin::Window(entry), items)
+    }
+
     fn open_desktop_menu(&mut self, x: i32, y: i32) -> Task<Message> {
         let text = &self.language.strings().menu;
         self.open_menu(
@@ -1253,12 +1344,21 @@ impl Shell {
             ("sleep", _) => services::run("sleep", session::sleep),
             ("power", _) => services::run("shut down", session::shut_down_dialog),
             ("quit", _) => return self.quit(),
-            ("close", MenuOrigin::Dock(entry)) => {
+            (name @ ("close" | "minimize" | "maximize"), MenuOrigin::Window(entry)) => {
+                if let Some(&window) = entry.windows.first() {
+                    match name {
+                        "close" => windows::close(window),
+                        "minimize" => windows::minimize(window),
+                        _ => windows::toggle_maximized(window),
+                    }
+                }
+            }
+            ("close", MenuOrigin::Dock(entry)) | ("close-all", MenuOrigin::Window(entry)) => {
                 for window in &entry.windows {
                     windows::close(*window);
                 }
             }
-            ("pin" | "unpin", MenuOrigin::Dock(entry)) => {
+            ("pin" | "unpin", MenuOrigin::Dock(entry) | MenuOrigin::Window(entry)) => {
                 if let IconSource::App(id) = entry.icon.clone() {
                     self.pinned.retain(|other| *other != id);
                     if name == "pin" {

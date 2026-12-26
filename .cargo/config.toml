@@ -21,7 +21,15 @@ git-fetch-with-cli = true
 [alias]
 cw = "check --workspace --all-targets"
 lint = "clippy --workspace --all-targets -- -D warnings"
-dist = "build --profile dist"
+# Final builds carry the C runtime: a fresh Windows may lack `VCRUNTIME140.dll`. Only set here, so that
+# development builds keep their cache.
+dist = [
+    "build",
+    "--profile",
+    "dist",
+    "--config",
+    "target.x86_64-pc-windows-msvc.rustflags=['-Ctarget-feature=+crt-static']",
+]
 
 # Fast linkers
 [target.x86_64-pc-windows-msvc]

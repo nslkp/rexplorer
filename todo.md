@@ -33,7 +33,7 @@ Feuille de route de développement du workspace **Rexplorer** (*"A better Window
 - [x] Écran **Welcome** (logo Rexplorer + bouton *Commencer*).
 - [x] Choix de la langue sur l'écran **Welcome** (7 langues les plus parlées : anglais, chinois, hindi, espagnol, arabe, français, bengali), détection de la langue de Windows et textes partagés dans `rexplorer-core::i18n`.
 - [x] Écran **Options** (debloat Windows, point de restauration, service `rexplorer-svc`, refonte DWM `rexplorer-dwm`, écran de connexion `rexplorer-logon`, menu contextuel, remplacement IFEO de `taskmgr.exe`, installation du shell).
-- [ ] Inscription / démarrage du service Windows `rexplorer-svc` en `NT AUTHORITY\SYSTEM` (admin via UAC) et déploiement des DLLs `user-mode`. *(Code écrit, verrouillé tant que `rexplorer-svc` est vide ; à tester en VM.)*
+- [ ] Inscription / démarrage du service Windows `rexplorer-svc` en `NT AUTHORITY\SYSTEM` (admin via UAC) et déploiement des DLLs `user-mode`. *(Code écrit, verrouillé jusqu'au test en VM.)*
 - [ ] Configuration IFEO pour `taskmgr.exe` (`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe` → valeur `Debugger` = `rexplorer-taskmgr.exe`), sans modifier `Taskmgr.exe`. *(Code écrit, verrouillé tant que `rexplorer-taskmgr` est vide ; à tester en VM.)*
 - [x] Écran **Progression / Fin** (suivi des étapes + écran *Welcome* post-redémarrage).
 - [x] Ajouter les flags CLI (`clap`) :
@@ -52,22 +52,24 @@ Feuille de route de développement du workspace **Rexplorer** (*"A better Window
 - [ ] Zone de notification (systray) : possible seulement une fois `explorer.exe` remplacé, car il reçoit seul les icônes des applications (à faire avec l'étape 6).
 - [x] **Spotlight** / recherche rapide et `Alt+Tab` custom.
 - [x] Menu contextuel bureau / système (clic droit) rendu via `rexplorer-ui`, avec fallback propre vers le menu Windows classique.
+- [x] Menu de la fenêtre active en cliquant sur son nom dans la barre (réduire, agrandir, dock, fermer).
 - [x] Test de chaque élément seul : `cargo run -p rexplorer-shell -- --only bar,dock,control,search,switcher,menu`.
 - [ ] Masquage automatique du dock (`dock_auto_hide`, réglage pas encore pris en compte).
 
 ### `crates/rexplorer-svc` (bin — Service `NT AUTHORITY\SYSTEM`)
-- [ ] Implémenter le service Windows `rexplorer-svc.exe` (100 % `user-mode`, sans driver noyau ni BYOVD).
-- [ ] Gérer l'injection propre des DLLs `rexplorer-dwm` (dans `dwm.exe`) et `rexplorer-logon` (dans `LogonUI.exe`).
-- [ ] Implémenter le garde-fou : en cas de crash ou de symbole/offset introuvable (ex. après une mise à jour Windows), désactiver silencieusement le hook et laisser l'UI Windows par défaut.
-- [ ] Exposer le pilotage IPC (activation/désactivation, déchargement propre des DLLs pour `--restore`).
+- [x] Implémenter le service Windows `rexplorer-svc.exe` (100 % `user-mode`, sans driver noyau ni BYOVD). *(Validé en VM, Windows 11 26H2.)*
+- [x] Gérer l'injection propre des DLLs `rexplorer-dwm` (dans `dwm.exe`) et `rexplorer-logon` (dans `LogonUI.exe`). *(Entrée et sortie validées en VM sur les vrais processus, Windows 11 26H2.)*
+- [x] Implémenter le garde-fou : en cas de crash ou de symbole/offset introuvable (ex. après une mise à jour Windows), désactiver silencieusement le hook et laisser l'UI Windows par défaut.
+- [x] Exposer le pilotage IPC (activation/désactivation, déchargement propre des DLLs pour `--restore`).
 
 ### `crates/rexplorer-dwm` (cdylib — Injection `dwm.exe`)
-- [ ] Mettre en place la crate `cdylib` et les hooks de rendu `dwm.exe` avec vérification préalable des symboles/offsets et désactivation silencieuse en cas d'incompatibilité.
-- [ ] Refondre de A à Z l'apparence des fenêtres tierces : bordures, coins arrondis, ombres, boutons de fenêtre (fermer/agrandir/réduire) et flou *liquid glass*.
+- [x] Mettre en place la crate `cdylib` et les hooks de rendu `dwm.exe` avec vérification préalable des symboles/offsets et désactivation silencieuse en cas d'incompatibilité.
+- [x] Refondre de A à Z l'apparence des fenêtres tierces : bordures, coins arrondis, ombres, boutons de fenêtre (fermer/agrandir/réduire) et flou *liquid glass*. *(Validé en VM. Les barres dessinées par les applications elles-mêmes, comme Terminal, restent inchangées.)*
+- [x] Appliquer et retirer l'apparence sur les fenêtres déjà ouvertes, sans attendre qu'elles se redessinent.
 
 ### `crates/rexplorer-logon` (cdylib — Injection `LogonUI.exe`)
-- [ ] Mettre en place la crate `cdylib` injectée dans `LogonUI.exe` tout en conservant la sécurité et l'isolation natives de `Winlogon` (pas d'AutoLogon ni de faux lockscreen).
-- [ ] Modifier l'arbre visuel XAML/WinRT en mémoire pour restyler intégralement la barre de mot de passe, l'horloge, la date, le fond et les boutons selon le design system *liquid glass* (avec désactivation silencieuse en cas d'échec).
+- [ ] Mettre en place la crate `cdylib` injectée dans `LogonUI.exe` tout en conservant la sécurité et l'isolation natives de `Winlogon` (pas d'AutoLogon ni de faux lockscreen). *(Écrit avec les fonctions publiques de XAML, sans hook de rendu ; champ et boutons validés en VM ; écran de verrouillage `LockApp.exe` et panneau réseau à confirmer.)*
+- [ ] Modifier l'arbre visuel XAML/WinRT en mémoire pour restyler intégralement la barre de mot de passe, l'horloge, la date, le fond et les boutons selon le design system *liquid glass* (avec désactivation silencieuse en cas d'échec). *(Écrit et essayé sur une fausse page ; à voir en VM.)*
 
 ## Étape 5 — Applications système
 ### `crates/rexplorer-files`

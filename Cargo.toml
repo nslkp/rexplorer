@@ -27,32 +27,51 @@ rexplorer-ui = { path = "crates/rexplorer-ui" }
 
 # Core / Windows / System
 windows = { version = "0.101", features = [
+    "Foundation_Collections",
+    "Foundation_Numerics",
+    "Graphics_Effects",
+    "System",
+    "UI_Composition",
+    "UI_Core",
+    "Wdk_System_SystemServices",
+    "Wdk_System_Threading",
     "Win32_Devices_Display",
     "Win32_Foundation",
     "Win32_Globalization",
+    "Win32_Graphics_Direct2D",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_NetworkManagement_WiFi",
     "Win32_Networking_NetworkListManager",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Storage_EnhancedStorage",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_LibraryLoader",
+    "Win32_System_Kernel",
+    "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_Power",
     "Win32_System_Registry",
     "Win32_System_Restore",
     "Win32_System_Services",
     "Win32_System_Shutdown",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_System_Variant",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Graphics_Direct2D",
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
@@ -63,10 +82,14 @@ windows = { version = "0.101", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# Expected by the code that `windows` generates, at the same version.
+windows-core = "0.101"
+windows-numerics = "0.101"
 winreg = "0.56"
 sysinfo = "0.40"
 dirs = "7.0"
 interprocess = "2.4"
+widestring = "1.2"
 
 # Serialization / Config
 serde = { version = "1.0", features = ["derive"] }

@@ -147,8 +147,9 @@ pub fn icon_for_action(action: &ActionId) -> Icon {
             "sleep" => Icon::Sleep,
             "power" => Icon::Power,
             "pin" => Icon::Pin,
-            "unpin" => Icon::Minimize,
-            "close" | "quit" => Icon::Close,
+            "unpin" | "minimize" => Icon::Minimize,
+            "close" | "close-all" | "quit" => Icon::Close,
+            "maximize" => Icon::Zoom,
             _ => Icon::Open,
         },
     }

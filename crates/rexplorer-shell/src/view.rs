@@ -27,6 +27,8 @@ pub const HINT_WIDTH: f32 = 340.0;
 pub const HINT_HEIGHT: f32 = 36.0;
 /// Largest height the search and the control center can reach.
 pub const POPUP_MAX_HEIGHT: f32 = 400.0;
+/// Left edge of the name of the active application in the top bar.
+pub const BAR_NAME_X: f32 = 48.0;
 const BAR_BLEED: f32 = 48.0;
 const DOCK_RADIUS: f32 = 22.0;
 const POPUP_RADIUS: f32 = 22.0;
@@ -198,24 +200,33 @@ fn bar(shell: &Shell) -> Element<'_, Message> {
             (name, title)
         },
     );
-    let mut children = vec![
-        ghost(
-            svg(logo_svg_handle()).width(16.0).height(16.0).into(),
-            Message::ToggleSystemMenu,
-        ),
-        text(short(&name, 40))
-            .size(Typography::BODY)
-            .font(Typography::FONT_STRONG)
-            .into(),
-    ];
+    let has_window = active.is_some();
+    let name = text(short(&name, 40))
+        .size(Typography::BODY)
+        .font(Typography::FONT_STRONG)
+        .into();
+    let mut label = vec![name];
     if let Some(title) = title {
-        children.push(
+        label.push(
             text(title)
                 .size(Typography::BODY)
                 .color(p.text_secondary)
                 .into(),
         );
     }
+    let label = line(shell, label).spacing(10.0).into();
+    let mut children = vec![ghost(
+        svg(logo_svg_handle()).width(16.0).height(16.0).into(),
+        Message::ToggleSystemMenu,
+    )];
+    // Both buttons of the mouse open the menu of the window.
+    children.push(if has_window {
+        mouse_area(ghost(label, Message::ToggleWindowMenu))
+            .on_right_press(Message::ToggleWindowMenu)
+            .into()
+    } else {
+        container(label).padding(Padding::from([3.0, 8.0])).into()
+    });
     children.push(space::horizontal().into());
     if shell.has(Component::Search) {
         children.push(ghost(

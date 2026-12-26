@@ -127,6 +127,13 @@ pub fn preview(backup_path: Option<&Path>) -> Result<Vec<String>> {
         }
     }
 
+    for name in service::SERVICE_STATE_VALUES {
+        if registry::read_value(Hive::Hklm, service::SERVICE_STATE_SUBKEY, name)?.is_some() {
+            let key = service::SERVICE_STATE_SUBKEY;
+            changes.push(format!(r"Registry: delete HKLM\{key}\{name}"));
+        }
+    }
+
     let entries = match load(backup_path) {
         Ok(backup) => backup.entries,
         Err(CoreError::BackupNotFound(_)) => default_entries(),
@@ -253,6 +260,11 @@ fn roll_back(backup: Option<&SystemBackup>) -> RestoreReport {
             failures.push(format!("{}: {err}", service::SERVICE_NAME));
             false
         });
+    for name in service::SERVICE_STATE_VALUES {
+        if let Err(err) = registry::delete_value(Hive::Hklm, service::SERVICE_STATE_SUBKEY, name) {
+            failures.push(format!("{}: {err}", service::SERVICE_STATE_SUBKEY));
+        }
+    }
     let removed_files = paths::bin_dir()
         .and_then(|dir| service::remove_deployed_files(&dir))
         .map_or_else(

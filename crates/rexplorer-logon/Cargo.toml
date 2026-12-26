@@ -11,6 +11,8 @@ crate-type = ["cdylib"]
 
 [dependencies]
 windows.workspace = true
+windows-core.workspace = true
+windows-numerics.workspace = true
 
 [lints]
 workspace = true

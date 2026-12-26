@@ -10,6 +10,7 @@ pub mod desktop;
 pub mod dwm;
 pub mod error;
 pub mod i18n;
+pub mod ipc;
 pub mod logs;
 pub mod paths;
 pub mod registry;

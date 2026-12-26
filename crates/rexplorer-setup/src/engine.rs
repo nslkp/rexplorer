@@ -6,9 +6,10 @@ use std::time::Duration;
 use iced::futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use rexplorer_core::context_menu::ContextMenuMode;
 use rexplorer_core::i18n::{Language, SetupStrings};
-use rexplorer_core::{admin, backup, config, debloat, paths, restore, service, session};
+use rexplorer_core::ipc::Target;
+use rexplorer_core::{admin, backup, config, debloat, ipc, paths, restore, service, session};
 
-use crate::plan::{Selection, Step};
+use crate::plan::{Component, Selection, Step};
 
 /// How long each step lasts in a simulation.
 const SIMULATED_STEP: Duration = Duration::from_millis(750);
@@ -93,7 +94,17 @@ fn execute(
             service::SERVICE_NAME,
             service::SERVICE_DISPLAY_NAME,
             &bin.join(service::SERVICE_EXE_NAME),
-        ),
+        )
+        .and_then(|()| {
+            [
+                (Component::Windows, Target::Dwm),
+                (Component::Logon, Target::Logon),
+                (Component::Logon, Target::Lock),
+            ]
+            .into_iter()
+            .filter(|(component, _)| selection.contains(*component))
+            .try_for_each(|(_, target)| ipc::enable(target))
+        }),
         // Written with the shell itself and its automatic return to `explorer.exe`.
         Step::Shell => return Err(text.not_ready.replace("{}", text.shell.title)),
         Step::Welcome => session::schedule_welcome(&bin.join(service::SETUP_EXE_NAME)),

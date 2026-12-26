@@ -246,6 +246,12 @@ pub struct ShellStrings {
     pub remove_from_dock: &'static str,
     /// Closes the windows of one application.
     pub close_app: &'static str,
+    pub minimize: &'static str,
+    pub maximize: &'static str,
+    /// Gives a maximized window its former size back.
+    pub restore: &'static str,
+    /// Closes every window of the active application.
+    pub close_all: &'static str,
     /// Command line help.
     pub about: &'static str,
     pub help_only: &'static str,
