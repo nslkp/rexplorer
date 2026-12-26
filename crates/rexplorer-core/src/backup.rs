@@ -106,6 +106,8 @@ pub fn default_tracked_targets() -> Vec<RegistryTarget> {
     let mut targets = vec![
         // Active Windows shell
         RegistryTarget::new(Hive::Hklm, WINLOGON_SUBKEY, WINLOGON_SHELL_VALUE),
+        // Welcome screen shown once after the restart
+        RegistryTarget::new(Hive::Hkcu, RUN_ONCE_SUBKEY, RUN_ONCE_WELCOME_VALUE),
         // Windows widgets / feeds & taskbar bloat policies
         RegistryTarget::new(
             Hive::Hklm,
@@ -325,6 +327,12 @@ pub fn load_backup(path: &Path) -> Result<SystemBackup> {
     }
 }
 
+/// `HKCU` subkey listing programs Windows starts once at the next sign-in.
+pub const RUN_ONCE_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+
+/// Registry value inside [`RUN_ONCE_SUBKEY`] opening the Welcome screen after the restart.
+pub const RUN_ONCE_WELCOME_VALUE: &str = "RexplorerWelcome";
+
 /// Creates a Windows restore point (optional), captures the registry baseline, and saves it to
 /// the default backup location.
 ///
@@ -343,7 +351,18 @@ pub fn create_full_backup(
         None => None,
     };
 
-    let backup = capture_system_backup(extra_targets, sequence)?;
+    save_new_backup(sequence, extra_targets)
+}
+
+/// Captures the registry baseline and saves it, never overwriting an existing baseline.
+///
+/// # Errors
+/// Returns an error if the registry capture or saving fails.
+pub fn save_new_backup(
+    restore_point_sequence: Option<i64>,
+    extra_targets: &[RegistryTarget],
+) -> Result<(SystemBackup, PathBuf)> {
+    let backup = capture_system_backup(extra_targets, restore_point_sequence)?;
     let baseline_path = default_backup_path()?;
 
     let target_path = if baseline_path.exists() {
@@ -355,6 +374,22 @@ pub fn create_full_backup(
 
     save_backup(&backup, &target_path)?;
     Ok((backup, target_path))
+}
+
+/// Sets the baseline aside after a successful rollback, so that a later installation records a
+/// fresh one instead of reusing outdated values. The file is kept for reference.
+///
+/// # Errors
+/// Returns an I/O error if the file exists but cannot be renamed.
+pub fn archive_baseline() -> Result<()> {
+    let path = default_backup_path()?;
+    if path.exists() {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |dur| dur.as_secs());
+        fs::rename(&path, path.with_file_name(format!("restored-{secs}.json")))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

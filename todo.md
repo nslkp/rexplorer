@@ -19,14 +19,14 @@ Feuille de route de développement du workspace **Rexplorer** (*"A better Window
 - [x] Module `context_menu` : interception du clic droit et exécution des actions système, avec bascule / fallback propre vers le menu contextuel Windows classique.
 
 ## Étape 2 — Design System (`crates/rexplorer-ui`)
-- [ ] Définir les tokens visuels : palette, espacements, rayons d'arrondi, opacité du verre, typographie.
-- [ ] Intégrer le logo SVG nettoyé (sans métadonnées C2PA) dans les assets.
-- [ ] Créer les composants de base Iced réutilisables :
-  - [ ] Panneau / carte *liquid glass* (translucidité + bordure spéculaire + ombre douce).
-  - [ ] Boutons (primaire, secondaire) avec transitions/animations au survol et au clic.
-  - [ ] Barre de progression fluide.
-  - [ ] Menu contextuel *liquid glass* (translucidité, typographie nette, espacements propres, séparateurs et raccourcis clavier lisibles).
-- [ ] Préparer la base shader WGSL (`wgpu`) pour les effets de réfraction / flou custom.
+- [x] Définir les tokens visuels : palette, espacements, rayons d'arrondi, opacité du verre, typographie.
+- [x] Intégrer le logo SVG nettoyé (sans métadonnées C2PA) dans les assets.
+- [x] Créer les composants de base Iced réutilisables :
+  - [x] Panneau / carte *liquid glass* (translucidité + bordure spéculaire + ombre douce).
+  - [x] Boutons (primaire, secondaire) avec transitions/animations au survol et au clic.
+  - [x] Barre de progression fluide.
+  - [x] Menu contextuel *liquid glass* (translucidité, typographie nette, espacements propres, séparateurs et raccourcis clavier lisibles).
+- [x] Préparer la base shader WGSL (`wgpu`) pour les effets de réfraction / flou custom.
 
 ## Étape 3 — Installeur & OOBE (`crates/rexplorer-setup`)
 - [ ] Fenêtre Iced sans bordures avec flou DWM natif.

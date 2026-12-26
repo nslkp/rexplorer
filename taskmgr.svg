@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="tm-frame" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F1F5F9" />
+      <stop offset="100%" stop-color="#CBD5E1" />
+    </linearGradient>
+    <linearGradient id="tm-screen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#F8FAFC" />
+    </linearGradient>
+    <linearGradient id="tm-fill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0.04" />
+    </linearGradient>
+    <linearGradient id="tm-line" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+  </defs>
+
+  
+  <rect x="20" y="36" width="216" height="184" rx="22" fill="url(#tm-frame)" />
+  
+  <circle cx="46" cy="58" r="5" fill="#94A3B8" />
+  <circle cx="64" cy="58" r="5" fill="#94A3B8" />
+  <circle cx="82" cy="58" r="5" fill="#94A3B8" />
+
+  
+  <rect x="32" y="76" width="192" height="132" rx="12" fill="url(#tm-screen)" />
+
+  
+  <g stroke="#E2E8F0" stroke-width="2">
+    <line x1="32" y1="112" x2="224" y2="112" />
+    <line x1="32" y1="148" x2="224" y2="148" />
+    <line x1="32" y1="184" x2="224" y2="184" />
+    <line x1="80" y1="76" x2="80" y2="208" />
+    <line x1="128" y1="76" x2="128" y2="208" />
+    <line x1="176" y1="76" x2="176" y2="208" />
+  </g>
+
+  
+  <path d="M32,172 L68,172 L88,128 L108,182 L134,96 L158,154 L178,136 L224,136 L224,196 C224,202.6 218.6,208 212,208 L44,208 C37.4,208 32,202.6 32,196 Z" fill="url(#tm-fill)" />
+
+  
+  <path d="M32,172 L68,172 L88,128 L108,182 L134,96 L158,154 L178,136 L224,136" fill="none" stroke="url(#tm-line)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

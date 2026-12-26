@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="set-frame" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F1F5F9" />
+      <stop offset="100%" stop-color="#CBD5E1" />
+    </linearGradient>
+    <linearGradient id="set-panel" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E2E8F0" />
+      <stop offset="100%" stop-color="#CBD5E1" />
+    </linearGradient>
+    <linearGradient id="set-track" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#94A3B8" />
+      <stop offset="100%" stop-color="#64748B" />
+    </linearGradient>
+    <linearGradient id="set-active" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#0261D1" />
+    </linearGradient>
+    <linearGradient id="set-knob" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#F1F5F9" />
+    </linearGradient>
+  </defs>
+
+  
+  <rect x="20" y="36" width="216" height="184" rx="22" fill="url(#set-frame)" />
+
+  
+  <rect x="32" y="48" width="192" height="160" rx="14" fill="url(#set-panel)" />
+
+  
+  <rect x="52" y="88" width="152" height="22" rx="11" fill="url(#set-track)" />
+  <rect x="52" y="88" width="104" height="22" rx="11" fill="url(#set-active)" />
+  <circle cx="156" cy="100" r="22" fill="#475569" fill-opacity="0.28" />
+  <circle cx="156" cy="99" r="20" fill="url(#set-knob)" />
+
+  
+  <rect x="52" y="146" width="152" height="22" rx="11" fill="url(#set-track)" />
+  <rect x="52" y="146" width="52" height="22" rx="11" fill="url(#set-active)" />
+  <circle cx="104" cy="158" r="22" fill="#475569" fill-opacity="0.28" />
+  <circle cx="104" cy="157" r="20" fill="url(#set-knob)" />
+</svg>

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="box-top" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC" />
+      <stop offset="100%" stop-color="#CBD5E1" />
+    </linearGradient>
+    <linearGradient id="box-left" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#CBD5E1" />
+      <stop offset="100%" stop-color="#94A3B8" />
+    </linearGradient>
+    <linearGradient id="box-right" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#94A3B8" />
+      <stop offset="100%" stop-color="#64748B" />
+    </linearGradient>
+    <linearGradient id="setup-arrow" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#0261D1" />
+    </linearGradient>
+  </defs>
+
+  
+  <path d="M36,104 L128,154 L128,232 C128,232 46,188 42,186 C38,184 36,180 36,174 Z" fill="url(#box-left)" />
+  <path d="M220,104 L128,154 L128,232 C128,232 210,188 214,186 C218,184 220,180 220,174 Z" fill="url(#box-right)" />
+  <path d="M128,54 L220,104 L128,154 L36,104 Z" fill="url(#box-top)" />
+
+  
+  <path fill="url(#setup-arrow)" stroke="url(#setup-arrow)" stroke-width="10" stroke-linejoin="round" d="
+    M 114,20
+    L 142,20
+    L 142,66
+    L 168,66
+    L 128,108
+    L 88,66
+    L 114,66
+    Z" />
+</svg>

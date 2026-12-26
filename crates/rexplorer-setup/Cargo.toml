@@ -8,9 +8,10 @@ license-file.workspace = true
 
 [dependencies]
 clap.workspace = true
+iced.workspace = true
 rexplorer-core.workspace = true
 rexplorer-ui.workspace = true
-winreg.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true

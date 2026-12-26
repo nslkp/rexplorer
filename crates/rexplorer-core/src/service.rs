@@ -10,12 +10,16 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_NOT_ACTIVE};
+use windows::Win32::Foundation::{
+    ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_NOT_ACTIVE,
+};
 use windows::Win32::System::Services::{
-    CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW, OpenServiceW,
-    QueryServiceStatus, SC_HANDLE, SC_MANAGER_CONNECT, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS,
-    SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STOP, SERVICE_STOP_PENDING,
-    SERVICE_STOPPED,
+    ChangeServiceConfigW, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
+    OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_HANDLE, SC_MANAGER_CONNECT,
+    SC_MANAGER_CREATE_SERVICE, SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG, SERVICE_CONTROL_STOP,
+    SERVICE_ERROR_NORMAL, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START,
+    SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STOP, SERVICE_STOP_PENDING, SERVICE_STOPPED,
+    SERVICE_WIN32_OWN_PROCESS, StartServiceW,
 };
 use windows::core::PCWSTR;
 
@@ -36,6 +40,24 @@ pub const DWM_DLL_NAME: &str = "rexplorer_dwm.dll";
 /// Filename of the `user-mode` DLL injected into `LogonUI.exe`.
 pub const LOGON_DLL_NAME: &str = "rexplorer_logon.dll";
 
+/// Filename of the deployed service executable.
+pub const SERVICE_EXE_NAME: &str = "rexplorer-svc.exe";
+
+/// Filename of the deployed Task Manager executable.
+pub const TASKMGR_EXE_NAME: &str = "rexplorer-taskmgr.exe";
+
+/// Filename of the deployed installer, kept on disk for `--welcome` and `--restore`.
+pub const SETUP_EXE_NAME: &str = "rexplorer-setup.exe";
+
+/// Every file the installer may deploy into [`crate::paths::bin_dir`].
+pub const DEPLOYED_FILES: [&str; 5] = [
+    DWM_DLL_NAME,
+    LOGON_DLL_NAME,
+    SERVICE_EXE_NAME,
+    TASKMGR_EXE_NAME,
+    SETUP_EXE_NAME,
+];
+
 /// IFEO registry subkey used to redirect `taskmgr.exe` cleanly without modifying `Taskmgr.exe`.
 pub const TASKMGR_IFEO_SUBKEY: &str =
     r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe";
@@ -44,8 +66,9 @@ pub const TASKMGR_IFEO_SUBKEY: &str =
 pub const IFEO_DEBUGGER_VALUE: &str = "Debugger";
 
 const STANDARD_RIGHTS_DELETE: u32 = 0x0001_0000;
+const START_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
-const STOP_POLL_INTERVAL: Duration = Duration::from_millis(100);
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Observed state of a Windows service in the Service Control Manager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,17 +87,17 @@ pub enum ServiceState {
     Other(u32),
 }
 
-/// Summary of `user-mode` DLL cleanup performed during rollback.
+/// Summary of the deployed file cleanup performed during rollback.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DllCleanupReport {
-    /// DLL files deleted immediately from disk.
+pub struct CleanupReport {
+    /// Files deleted immediately from disk.
     pub removed: Vec<PathBuf>,
-    /// In-use DLL files renamed aside (`*.removed`) so `dwm.exe` / `LogonUI.exe` cannot reload them.
+    /// In-use files renamed aside (`*.removed`) so `dwm.exe` / `LogonUI.exe` cannot reload them.
     pub retired: Vec<PathBuf>,
 }
 
-impl DllCleanupReport {
-    /// Total number of DLL files removed or retired.
+impl CleanupReport {
+    /// Total number of files removed or retired.
     #[must_use]
     pub const fn total_cleaned(&self) -> usize {
         self.removed.len() + self.retired.len()
@@ -190,40 +213,169 @@ pub fn stop_and_uninstall_service(service_name: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// Removes or retires deployed `user-mode` DLLs (`rexplorer_dwm.dll`, `rexplorer_logon.dll`) from
-/// `bin_dir` so `dwm.exe` and `LogonUI.exe` return to native Windows rendering cleanly.
+/// Registers `service_exe` as an auto-start `NT AUTHORITY\SYSTEM` service, or points an existing
+/// registration at it, then starts it and waits until it runs.
 ///
-/// If a DLL is still mapped in a running process and cannot be unlinked immediately, it is renamed
+/// Undone by [`stop_and_uninstall_service`]. Requires administrator privileges.
+///
+/// # Errors
+/// Returns [`CoreError::ElevationRequired`] if not elevated, [`CoreError::InvalidArgument`] if the
+/// executable is missing or the service does not reach the running state, or a Win32 SCM error.
+pub fn install_and_start_service(
+    service_name: &str,
+    display_name: &str,
+    service_exe: &Path,
+) -> Result<()> {
+    if !admin::is_elevated()? {
+        return Err(CoreError::ElevationRequired);
+    }
+    if !service_exe.is_file() {
+        return Err(CoreError::InvalidArgument("service executable not found"));
+    }
+
+    // SAFETY: Opening the local SCM to register one service.
+    let scm = OwnedScHandle(
+        unsafe {
+            OpenSCManagerW(
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE,
+            )
+        }
+        .map_err(|err| CoreError::from_windows("OpenSCManagerW(create)", &err))?,
+    );
+
+    let name = to_wide_null(OsStr::new(service_name));
+    let display = to_wide_null(OsStr::new(display_name));
+    // Quoted: an unquoted path with spaces lets `C:\Program.exe` run in its place.
+    let command = to_wide_null(OsStr::new(&format!("\"{}\"", service_exe.display())));
+    let access = SERVICE_CHANGE_CONFIG | SERVICE_START | SERVICE_QUERY_STATUS;
+
+    // SAFETY: `scm.0` is valid and `name` is NUL-terminated UTF-16.
+    let service = match unsafe { OpenServiceW(scm.0, PCWSTR(name.as_ptr()), access) } {
+        Ok(handle) => {
+            let service = OwnedScHandle(handle);
+            // SAFETY: All strings are NUL-terminated UTF-16; null keeps the existing setting.
+            unsafe {
+                ChangeServiceConfigW(
+                    service.0,
+                    SERVICE_WIN32_OWN_PROCESS,
+                    SERVICE_AUTO_START,
+                    SERVICE_ERROR_NORMAL,
+                    PCWSTR(command.as_ptr()),
+                    PCWSTR::null(),
+                    None,
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    PCWSTR(display.as_ptr()),
+                )
+            }
+            .map_err(|err| CoreError::from_windows("ChangeServiceConfigW", &err))?;
+            service
+        }
+        Err(err) if is_win32_error(&err, ERROR_SERVICE_DOES_NOT_EXIST.0) => OwnedScHandle(
+            // SAFETY: All strings are NUL-terminated UTF-16; a null account means `LocalSystem`.
+            unsafe {
+                CreateServiceW(
+                    scm.0,
+                    PCWSTR(name.as_ptr()),
+                    PCWSTR(display.as_ptr()),
+                    access,
+                    SERVICE_WIN32_OWN_PROCESS,
+                    SERVICE_AUTO_START,
+                    SERVICE_ERROR_NORMAL,
+                    PCWSTR(command.as_ptr()),
+                    PCWSTR::null(),
+                    None,
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                )
+            }
+            .map_err(|err| CoreError::from_windows("CreateServiceW", &err))?,
+        ),
+        Err(err) => return Err(CoreError::from_windows("OpenServiceW(install)", &err)),
+    };
+
+    // SAFETY: `service.0` was opened with `SERVICE_START`.
+    match unsafe { StartServiceW(service.0, None) } {
+        Ok(()) => {}
+        Err(err) if is_win32_error(&err, ERROR_SERVICE_ALREADY_RUNNING.0) => {}
+        Err(err) => return Err(CoreError::from_windows("StartServiceW", &err)),
+    }
+    if !wait_for_service_running(service.0) {
+        return Err(CoreError::InvalidArgument("the service did not start"));
+    }
+
+    tracing::info!(service = service_name, "Registered and started service");
+    Ok(())
+}
+
+/// Copies `files` from `source_dir` into `bin_dir`, checking that all of them exist first.
+///
+/// # Errors
+/// Returns an I/O error if a file is missing or cannot be copied.
+pub fn deploy_files(source_dir: &Path, bin_dir: &Path, files: &[&str]) -> Result<()> {
+    for name in files {
+        let source = source_dir.join(name);
+        if !source.is_file() {
+            return Err(CoreError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("{} not found", source.display()),
+            )));
+        }
+    }
+
+    // Already running from the installed copy.
+    if fs::canonicalize(source_dir).is_ok_and(|source| {
+        fs::canonicalize(bin_dir).is_ok_and(|destination| destination == source)
+    }) {
+        return Ok(());
+    }
+
+    fs::create_dir_all(bin_dir)?;
+    for name in files {
+        fs::copy(source_dir.join(name), bin_dir.join(name))?;
+    }
+    tracing::info!(path = %bin_dir.display(), ?files, "Deployed files");
+    Ok(())
+}
+
+/// Removes or retires every [`DEPLOYED_FILES`] entry (injected DLLs, service, Task Manager and
+/// installer) from `bin_dir` so `dwm.exe` and `LogonUI.exe` return to native Windows rendering cleanly.
+///
+/// If a file is still mapped in a running process and cannot be unlinked immediately, it is renamed
 /// to `<filename>.removed` so Windows cannot reload it on process restart.
 ///
 /// # Errors
 /// Returns an I/O error if a file exists and neither deletion nor retiring succeeds.
-pub fn remove_injected_dlls(bin_dir: &Path) -> Result<DllCleanupReport> {
-    let mut report = DllCleanupReport::default();
+pub fn remove_deployed_files(bin_dir: &Path) -> Result<CleanupReport> {
+    let mut report = CleanupReport::default();
 
-    for dll_name in [DWM_DLL_NAME, LOGON_DLL_NAME] {
+    for file_name in DEPLOYED_FILES {
         // Best-effort cleanup of any previously retired copy.
-        let retired_path = bin_dir.join(format!("{dll_name}.removed"));
+        let retired_path = bin_dir.join(format!("{file_name}.removed"));
         if retired_path.exists() {
             let _ = fs::remove_file(&retired_path);
         }
 
-        let dll_path = bin_dir.join(dll_name);
-        if !dll_path.exists() {
+        let path = bin_dir.join(file_name);
+        if !path.exists() {
             continue;
         }
 
-        match fs::remove_file(&dll_path) {
+        match fs::remove_file(&path) {
             Ok(()) => {
-                tracing::info!(path = %dll_path.display(), "Removed deployed user-mode DLL");
-                report.removed.push(dll_path);
+                tracing::info!(path = %path.display(), "Removed deployed file");
+                report.removed.push(path);
             }
             Err(err) if is_file_locked(&err) => {
-                fs::rename(&dll_path, &retired_path)?;
+                fs::rename(&path, &retired_path)?;
                 tracing::warn!(
-                    from = %dll_path.display(),
+                    from = %path.display(),
                     to = %retired_path.display(),
-                    "DLL was in use; renamed aside to prevent reload"
+                    "File was in use; renamed aside to prevent reload"
                 );
                 report.retired.push(retired_path);
             }
@@ -281,6 +433,24 @@ pub fn clear_taskmgr_ifeo_debugger() -> Result<()> {
     Ok(())
 }
 
+fn wait_for_service_running(handle: SC_HANDLE) -> bool {
+    let deadline = Instant::now() + START_TIMEOUT;
+    let mut status = SERVICE_STATUS::default();
+
+    while Instant::now() < deadline {
+        // SAFETY: `handle` is an open service handle with `SERVICE_QUERY_STATUS`.
+        if unsafe { QueryServiceStatus(handle, &raw mut status) }.is_err() {
+            return false;
+        }
+        match status.dwCurrentState {
+            SERVICE_RUNNING => return true,
+            SERVICE_STOPPED => return false,
+            _ => thread::sleep(POLL_INTERVAL),
+        }
+    }
+    false
+}
+
 fn wait_for_service_stopped(handle: SC_HANDLE) {
     let deadline = Instant::now() + STOP_TIMEOUT;
     let mut status = SERVICE_STATUS::default();
@@ -292,7 +462,7 @@ fn wait_for_service_stopped(handle: SC_HANDLE) {
         {
             break;
         }
-        thread::sleep(STOP_POLL_INTERVAL);
+        thread::sleep(POLL_INTERVAL);
     }
 }
 
@@ -322,6 +492,21 @@ mod tests {
     }
 
     #[test]
+    fn deploys_nothing_when_a_file_is_missing() {
+        let dir = std::env::temp_dir().join(format!("rexplorer_deploy_{}", std::process::id()));
+        let (source, bin) = (dir.join("source"), dir.join("bin"));
+        fs::create_dir_all(&source).expect("create source dir");
+        fs::write(source.join(SETUP_EXE_NAME), b"setup").expect("write setup");
+
+        assert!(deploy_files(&source, &bin, &[SETUP_EXE_NAME, SERVICE_EXE_NAME]).is_err());
+        assert!(!bin.exists());
+
+        deploy_files(&source, &bin, &[SETUP_EXE_NAME]).expect("deploy setup");
+        assert!(bin.join(SETUP_EXE_NAME).is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn removes_deployed_dll_files_cleanly() {
         let dir =
             std::env::temp_dir().join(format!("rexplorer_dll_cleanup_{}", std::process::id()));
@@ -332,7 +517,7 @@ mod tests {
         fs::write(&dwm, b"dummy").expect("write dwm dll");
         fs::write(&logon, b"dummy").expect("write logon dll");
 
-        let report = remove_injected_dlls(&dir).expect("cleanup dlls");
+        let report = remove_deployed_files(&dir).expect("cleanup dlls");
         assert_eq!(report.removed.len(), 2);
         assert_eq!(report.retired.len(), 0);
         assert!(!dwm.exists());

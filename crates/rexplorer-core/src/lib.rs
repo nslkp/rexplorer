@@ -5,6 +5,7 @@ pub mod admin;
 pub mod backup;
 pub mod config;
 pub mod context_menu;
+pub mod debloat;
 pub mod dwm;
 pub mod error;
 pub mod logs;
@@ -12,6 +13,8 @@ pub mod paths;
 pub mod registry;
 pub mod restore;
 pub mod service;
+pub mod session;
+pub mod wallpaper;
 pub mod window_frames;
 
 pub use error::{CoreError, Result};

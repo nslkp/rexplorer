@@ -10,6 +10,7 @@ license-file.workspace = true
 iced.workspace = true
 image.workspace = true
 resvg.workspace = true
+rexplorer-core.workspace = true
 
 [lints]
 workspace = true
