@@ -3578,6 +3578,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rexplorer-dwm"
+version = "0.1.0"
+dependencies = [
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "rexplorer-files"
 version = "0.1.0"
 dependencies = [
@@ -3588,6 +3595,13 @@ dependencies = [
  "sysinfo",
  "trash",
  "walkdir 3.1.1",
+]
+
+[[package]]
+name = "rexplorer-logon"
+version = "0.1.0"
+dependencies = [
+ "windows 0.101.0",
 ]
 
 [[package]]
@@ -3617,6 +3631,27 @@ dependencies = [
  "crossbeam-channel",
  "rexplorer-core",
  "rexplorer-ui",
+ "tokio",
+]
+
+[[package]]
+name = "rexplorer-svc"
+version = "0.1.0"
+dependencies = [
+ "interprocess",
+ "rexplorer-core",
+ "tracing",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "rexplorer-taskmgr"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "rexplorer-core",
+ "rexplorer-ui",
+ "sysinfo",
  "tokio",
 ]
 

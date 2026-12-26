@@ -1,0 +1,17 @@
+[package]
+name = "rexplorer-taskmgr"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+license-file.workspace = true
+
+[dependencies]
+crossbeam-channel.workspace = true
+rexplorer-core.workspace = true
+rexplorer-ui.workspace = true
+sysinfo.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

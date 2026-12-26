@@ -1,0 +1,16 @@
+[package]
+name = "rexplorer-svc"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+license-file.workspace = true
+
+[dependencies]
+interprocess.workspace = true
+rexplorer-core.workspace = true
+tracing.workspace = true
+windows.workspace = true
+
+[lints]
+workspace = true

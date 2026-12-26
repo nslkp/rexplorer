@@ -3,10 +3,14 @@ resolver = "2"
 members = [
     "crates/rexplorer-core",
     "crates/rexplorer-ui",
+    "crates/rexplorer-svc",
+    "crates/rexplorer-dwm",
+    "crates/rexplorer-logon",
     "crates/rexplorer-shell",
     "crates/rexplorer-files",
     "crates/rexplorer-settings",
     "crates/rexplorer-setup",
+    "crates/rexplorer-taskmgr",
 ]
 
 [workspace.package]
@@ -24,10 +28,16 @@ rexplorer-ui = { path = "crates/rexplorer-ui" }
 # Core / Windows / System
 windows = { version = "0.101", features = [
     "Win32_Foundation",
+    "Win32_Security",
+    "Win32_UI_Controls",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Shell",
     "Win32_Graphics_Dwm",
+    "Win32_System_LibraryLoader",
     "Win32_System_Registry",
+    "Win32_System_Restore",
+    "Win32_System_Services",
+    "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_Media_Audio",
     "Win32_Devices_Display",
