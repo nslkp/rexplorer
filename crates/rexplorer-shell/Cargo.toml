@@ -1,0 +1,16 @@
+[package]
+name = "rexplorer-shell"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+license-file.workspace = true
+
+[dependencies]
+crossbeam-channel.workspace = true
+rexplorer-core.workspace = true
+rexplorer-ui.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

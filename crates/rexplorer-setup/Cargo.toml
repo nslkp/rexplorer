@@ -1,0 +1,16 @@
+[package]
+name = "rexplorer-setup"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+license-file.workspace = true
+
+[dependencies]
+clap.workspace = true
+rexplorer-core.workspace = true
+rexplorer-ui.workspace = true
+winreg.workspace = true
+
+[lints]
+workspace = true

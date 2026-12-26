@@ -1,0 +1,19 @@
+[package]
+name = "rexplorer-files"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+license-file.workspace = true
+
+[dependencies]
+mime_guess.workspace = true
+notify.workspace = true
+rexplorer-core.workspace = true
+rexplorer-ui.workspace = true
+sysinfo.workspace = true
+trash.workspace = true
+walkdir.workspace = true
+
+[lints]
+workspace = true

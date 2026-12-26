@@ -1,6 +1,13 @@
 [workspace]
-resolver = "3"
-members = ["crates/*"]
+resolver = "2"
+members = [
+    "crates/rexplorer-core",
+    "crates/rexplorer-ui",
+    "crates/rexplorer-shell",
+    "crates/rexplorer-files",
+    "crates/rexplorer-settings",
+    "crates/rexplorer-setup",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +17,53 @@ repository = "https://github.com/nslkp/rexplorer"
 license-file = "LICENSE"
 
 [workspace.dependencies]
+# Internal crates
+rexplorer-core = { path = "crates/rexplorer-core" }
+rexplorer-ui = { path = "crates/rexplorer-ui" }
+
+# Core / Windows / System
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_Graphics_Dwm",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_Media_Audio",
+    "Win32_Devices_Display",
+    "Win32_NetworkManagement_WiFi",
+] }
+winreg = "0.56"
+sysinfo = "0.40"
+dirs = "7.0"
+interprocess = "2.4"
+
+# Serialization / Config
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "1.2"
+
+# Logging / Errors
+tracing = "0.1"
+tracing-subscriber = "0.3"
+anyhow = "1.0"
+thiserror = "2.0"
+
+# UI / Graphics
+iced = { version = "0.14", features = ["wgpu", "svg", "image", "tokio", "advanced"] }
+image = "0.25"
+resvg = "0.51"
+
+# Async / Concurrency
+tokio = { version = "1.55", features = ["full"] }
+crossbeam-channel = "0.5"
+
+# Filesystem / CLI
+walkdir = "3.1"
+notify = "9.0"
+trash = "5.4"
+mime_guess = "2.0"
+clap = { version = "4.6", features = ["derive"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
@@ -38,7 +92,7 @@ incremental = true
 # - Cuts `target/` disk usage heavily (no debug symbols for crates.io deps)
 # - Speeds up linking and makes dev builds run close to release speed
 # - Cached dependencies are not rebuilt when editing workspace crates
-opt-level = 2
+opt-level = 3
 debug = false
 
 [profile.dev.build-override]

@@ -1,0 +1,15 @@
+[package]
+name = "rexplorer-ui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+license-file.workspace = true
+
+[dependencies]
+iced.workspace = true
+image.workspace = true
+resvg.workspace = true
+
+[lints]
+workspace = true
