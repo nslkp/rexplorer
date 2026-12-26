@@ -43,6 +43,9 @@ impl Default for InputState {
     }
 }
 
+/// Identifier of the field built by [`search_input`], to focus it.
+pub const SEARCH_INPUT_ID: &str = "rexplorer-search";
+
 /// Recessed *liquid glass* text & search input widget with spring focus & typing feedback.
 pub struct GlassInput<'a, Message> {
     tokens: DesignTokens,
@@ -88,7 +91,8 @@ impl<'a, Message: Clone + 'a> GlassInput<'a, Message> {
             Some(Icon::Search),
             Some(on_in),
             None,
-        );
+        )
+        .id(SEARCH_INPUT_ID);
         Self {
             tokens: tokens.clone(),
             value_snapshot: value.to_owned(),

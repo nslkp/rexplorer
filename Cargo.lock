@@ -3629,10 +3629,11 @@ dependencies = [
 name = "rexplorer-shell"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
+ "clap",
+ "iced",
  "rexplorer-core",
  "rexplorer-ui",
- "tokio",
+ "tracing",
 ]
 
 [[package]]

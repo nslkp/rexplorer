@@ -3,7 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AllocConsole, AttachConsole};
+use windows::Win32::System::Power::SetSuspendState;
+use windows::Win32::System::Shutdown::LockWorkStation;
+use windows::Win32::UI::Shell::{IShellDispatch, Shell};
 
 use crate::backup::{RUN_ONCE_SUBKEY, RUN_ONCE_WELCOME_VALUE};
 use crate::error::{CoreError, Result};
@@ -40,6 +44,43 @@ pub fn restart_windows() -> Result<()> {
     } else {
         Err(CoreError::InvalidArgument("Windows refused to restart"))
     }
+}
+
+/// Locks the session, as Win+L does.
+///
+/// # Errors
+/// Returns [`CoreError::Win32`] if Windows refuses.
+pub fn lock() -> Result<()> {
+    // SAFETY: Takes no argument.
+    unsafe { LockWorkStation() }.map_err(|err| CoreError::from_windows("LockWorkStation", &err))
+}
+
+/// Puts the PC to sleep. Returns once it wakes up.
+///
+/// # Errors
+/// Returns [`CoreError::InvalidArgument`] if the PC does not support sleeping this way.
+pub fn sleep() -> Result<()> {
+    // SAFETY: Plain flags: sleep rather than hibernate, and keep wake events enabled.
+    if unsafe { SetSuspendState(0, 0, 0) } != 0 {
+        Ok(())
+    } else {
+        Err(CoreError::InvalidArgument("Windows refused to sleep"))
+    }
+}
+
+/// Opens the Windows dialog that offers to shut down or restart.
+///
+/// # Errors
+/// Returns [`CoreError::Win32`] if `explorer.exe` is not there to show it.
+pub fn shut_down_dialog() -> Result<()> {
+    crate::desktop::with_com(|| {
+        // SAFETY: COM is initialized for the duration of this closure.
+        unsafe {
+            CoCreateInstance::<_, IShellDispatch>(&Shell, None, CLSCTX_ALL)
+                .and_then(|shell| shell.ShutdownWindows())
+        }
+    })
+    .map_err(|err| CoreError::from_windows("ShutdownWindows", &err))
 }
 
 /// Opens the Welcome screen of `setup_exe` once, at the next sign-in. Removed by a rollback.

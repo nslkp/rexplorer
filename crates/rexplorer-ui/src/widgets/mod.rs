@@ -18,7 +18,7 @@ pub mod toggle;
 pub mod window_controls;
 
 use iced::advanced::svg::Renderer as SvgRenderer;
-use iced::advanced::text::Renderer as TextRenderer;
+use iced::advanced::text::{Paragraph as _, Renderer as TextRenderer};
 use iced::advanced::{Renderer as CoreRenderer, renderer, text};
 use iced::{Alignment, Background, Border, Color, Pixels, Point, Rectangle, Shadow, Size};
 
@@ -26,8 +26,8 @@ use crate::icons::Icon;
 use crate::tokens::Typography;
 
 pub use button::{ButtonVariant, GlassButton, button};
-pub use context_menu::{GlassContextMenu, context_menu};
-pub use input::{GlassInput, search_input, text_input};
+pub use context_menu::{GlassContextMenu, context_menu, context_menu_size};
+pub use input::{GlassInput, SEARCH_INPUT_ID, search_input, text_input};
 pub use misc::{BadgeTone, badge, separator, separator_vertical};
 pub use nav::nav_item;
 pub use panel::{GlassPanel, glass_elevated, glass_panel, glass_recessed, window_surface};
@@ -77,22 +77,38 @@ pub fn draw_text_line(
         iced::alignment::Vertical::Bottom => bounds.y + bounds.height,
     };
 
-    renderer.fill_text(
-        text::Text {
-            content: content.into(),
-            bounds: Size::new(bounds.width, bounds.height),
-            size: Pixels(size_px),
-            line_height: text::LineHeight::default(),
-            font: Typography::FONT,
-            align_x,
-            align_y,
-            shaping: text::Shaping::Basic,
-            wrapping: text::Wrapping::None,
-        },
-        Point::new(anchor_x, anchor_y),
-        color,
-        clip_bounds,
-    );
+    let mut line = text::Text {
+        content: content.into(),
+        bounds: Size::new(bounds.width, bounds.height),
+        size: Pixels(size_px),
+        line_height: text::LineHeight::default(),
+        font: Typography::FONT,
+        align_x,
+        align_y,
+        shaping: text::Shaping::Auto,
+        wrapping: text::Wrapping::None,
+    };
+    let mut anchor_x = anchor_x;
+    if line.content.chars().any(is_right_to_left) {
+        // Iced 0.14 leaves single right-to-left lines at the right edge of `bounds` whenever an
+        // alignment is requested. Measure the line and place it here instead.
+        line.align_x = text::Alignment::Default;
+        let width = <iced::Renderer as text::Renderer>::Paragraph::with_text(line.as_ref())
+            .min_bounds()
+            .width;
+        anchor_x -= match align_x {
+            text::Alignment::Center => width * 0.5,
+            text::Alignment::Right => width,
+            _ => 0.0,
+        };
+    }
+
+    renderer.fill_text(line, Point::new(anchor_x, anchor_y), color, clip_bounds);
+}
+
+/// Hebrew, Arabic and related scripts, including their presentation forms.
+const fn is_right_to_left(c: char) -> bool {
+    matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')
 }
 
 /// Draws a monochrome vector [`Icon`] tinted with `color` inside `bounds`.
@@ -146,4 +162,22 @@ pub const fn align_vertical(align: Alignment) -> iced::alignment::Vertical {
         Alignment::Center => iced::alignment::Vertical::Center,
         Alignment::End => iced::alignment::Vertical::Bottom,
     }
+}
+
+/// Width of a single line of `content`, in logical pixels.
+#[must_use]
+pub fn text_width(content: &str, size_px: f32) -> f32 {
+    <iced::Renderer as TextRenderer>::Paragraph::with_text(text::Text {
+        content,
+        bounds: Size::INFINITE,
+        size: Pixels(size_px),
+        line_height: text::LineHeight::default(),
+        font: Typography::FONT,
+        align_x: text::Alignment::Left,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: text::Shaping::Auto,
+        wrapping: text::Wrapping::None,
+    })
+    .min_bounds()
+    .width
 }

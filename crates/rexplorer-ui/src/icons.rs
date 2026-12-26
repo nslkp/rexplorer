@@ -51,6 +51,28 @@ pub enum Icon {
     Check,
     /// Failure or caution.
     Alert,
+    /// Network connection.
+    Network,
+    /// No network connection.
+    Offline,
+    /// Sound level.
+    Volume,
+    /// Sound off.
+    Muted,
+    /// Screen brightness.
+    Brightness,
+    /// Battery charge.
+    Battery,
+    /// Lock the session.
+    Lock,
+    /// Put the PC to sleep.
+    Sleep,
+    /// Shut down.
+    Power,
+    /// System activity.
+    Activity,
+    /// Keep in place.
+    Pin,
 }
 
 impl Icon {
@@ -79,6 +101,17 @@ impl Icon {
             Self::Lens => LENS_SVG,
             Self::Check => CHECK_SVG,
             Self::Alert => ALERT_SVG,
+            Self::Network => NETWORK_SVG,
+            Self::Offline => OFFLINE_SVG,
+            Self::Volume => VOLUME_SVG,
+            Self::Muted => MUTED_SVG,
+            Self::Brightness => BRIGHTNESS_SVG,
+            Self::Battery => BATTERY_SVG,
+            Self::Lock => LOCK_SVG,
+            Self::Sleep => SLEEP_SVG,
+            Self::Power => POWER_SVG,
+            Self::Activity => ACTIVITY_SVG,
+            Self::Pin => PIN_SVG,
         }
     }
 
@@ -108,10 +141,40 @@ pub fn icon_for_action(action: &ActionId) -> Icon {
         ActionId::Custom(name) => match name.as_str() {
             "paste" => Icon::Paste,
             "search" => Icon::Search,
+            "settings" => Icon::Sliders,
+            "task-manager" => Icon::Activity,
+            "lock" => Icon::Lock,
+            "sleep" => Icon::Sleep,
+            "power" => Icon::Power,
+            "pin" => Icon::Pin,
+            "unpin" => Icon::Minimize,
+            "close" | "quit" => Icon::Close,
             _ => Icon::Open,
         },
     }
 }
+
+const NETWORK_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M1.8 6.2a9 9 0 0 1 12.4 0M4 8.7a5.8 5.8 0 0 1 8 0M6.2 11.1a2.6 2.6 0 0 1 3.6 0" stroke="#FFF" stroke-width="1.45" stroke-linecap="round"/><circle cx="8" cy="13.2" r="0.95" fill="#FFF"/></svg>"##;
+
+const OFFLINE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M1.8 6.2a9 9 0 0 1 3-2M8 3.7a9 9 0 0 1 6.2 2.5M4 8.7a5.8 5.8 0 0 1 2.6-1.5M6.2 11.1a2.6 2.6 0 0 1 3.6 0M2.8 2.2l10.6 11.4" stroke="#FFF" stroke-width="1.45" stroke-linecap="round"/></svg>"##;
+
+const VOLUME_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M2.2 6.2h2.2L7.6 3.4v9.2L4.4 9.8H2.2Z" stroke="#FFF" stroke-width="1.4" stroke-linejoin="round"/><path d="M10 6.2a2.6 2.6 0 0 1 0 3.6M12 4.4a5.2 5.2 0 0 1 0 7.2" stroke="#FFF" stroke-width="1.4" stroke-linecap="round"/></svg>"##;
+
+const MUTED_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M2.2 6.2h2.2L7.6 3.4v9.2L4.4 9.8H2.2Z" stroke="#FFF" stroke-width="1.4" stroke-linejoin="round"/><path d="m10.4 6.3 3.4 3.4M13.8 6.3l-3.4 3.4" stroke="#FFF" stroke-width="1.4" stroke-linecap="round"/></svg>"##;
+
+const BRIGHTNESS_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.7" stroke="#FFF" stroke-width="1.45"/><path d="M8 1.9v1.3M8 12.8v1.3M1.9 8h1.3M12.8 8h1.3M3.7 3.7l.9.9M11.4 11.4l.9.9M12.3 3.7l-.9.9M4.6 11.4l-.9.9" stroke="#FFF" stroke-width="1.4" stroke-linecap="round"/></svg>"##;
+
+const BATTERY_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><rect x="1.6" y="4.8" width="11" height="6.4" rx="1.8" stroke="#FFF" stroke-width="1.35"/><path d="M14.4 7v2" stroke="#FFF" stroke-width="1.4" stroke-linecap="round"/><rect x="3.4" y="6.6" width="5.6" height="2.8" rx=".7" fill="#FFF"/></svg>"##;
+
+const LOCK_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.8" stroke="#FFF" stroke-width="1.45"/><path d="M5.4 7V5a2.6 2.6 0 0 1 5.2 0v2" stroke="#FFF" stroke-width="1.45" stroke-linecap="round"/></svg>"##;
+
+const SLEEP_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M13.3 9.6A5.8 5.8 0 0 1 6.4 2.7a5.8 5.8 0 1 0 6.9 6.9Z" stroke="#FFF" stroke-width="1.45" stroke-linejoin="round"/></svg>"##;
+
+const POWER_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M8 2v5.4M4.7 4.2a5.4 5.4 0 1 0 6.6 0" stroke="#FFF" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
+
+const ACTIVITY_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M1.8 8.4h2.8l2-5 2.8 9.2 1.8-4.2h3" stroke="#FFF" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+
+const PIN_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M5.6 2.4h4.8l-.6 4 2 2.4H4.2l2-2.4-.6-4ZM8 8.8v4.8" stroke="#FFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
 const SEARCH_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.6" stroke="#FFF" stroke-width="1.5"/><path d="M10.5 10.5L13.8 13.8" stroke="#FFF" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
 

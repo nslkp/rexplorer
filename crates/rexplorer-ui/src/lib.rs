@@ -28,7 +28,8 @@ pub use tokens::{
 };
 pub use widgets::{
     BadgeTone, ButtonVariant, GlassButton, GlassContextMenu, GlassInput, GlassPanel,
-    GlassProgressBar, GlassSegmented, GlassSlider, GlassToggle, badge, button, context_menu,
-    glass_elevated, glass_panel, glass_recessed, nav_item, progress_bar, search_input, segmented,
-    separator, separator_vertical, slider, text_input, toggler, window_controls, window_surface,
+    GlassProgressBar, GlassSegmented, GlassSlider, GlassToggle, SEARCH_INPUT_ID, badge, button,
+    context_menu, context_menu_size, glass_elevated, glass_panel, glass_recessed, nav_item,
+    progress_bar, search_input, segmented, separator, separator_vertical, slider, text_input,
+    text_width, toggler, window_controls, window_surface,
 };

@@ -13,17 +13,24 @@ use std::thread::{self, JoinHandle};
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::AccessibleObjectFromPoint;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, SendInput,
+};
+use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetClassNameW, GetMessageW, HC_ACTION, HHOOK, MSG,
-    MSLLHOOKSTRUCT, PostThreadMessageW, SW_SHOWNORMAL, SetWindowsHookExW, TranslateMessage,
-    UnhookWindowsHookEx, WH_MOUSE_LL, WM_QUIT, WM_RBUTTONUP, WindowFromPoint,
+    CallNextHookEx, DispatchMessageW, GA_ROOT, GetAncestor, GetClassNameW, GetMessageW, HC_ACTION,
+    HHOOK, MSG, MSLLHOOKSTRUCT, PostThreadMessageW, SW_SHOWNORMAL, SetCursorPos, SetWindowsHookExW,
+    TranslateMessage, UnhookWindowsHookEx, WH_MOUSE_LL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WindowFromPoint,
 };
 use windows::core::PCWSTR;
 
 use crate::backup::RegistryTarget;
 use crate::dwm::WindowHandle;
 use crate::error::{CoreError, Result};
+use crate::i18n::MenuStrings;
 use crate::registry::{self, Hive, RegistryValue};
 
 /// Windows 11 registry subkey that restores the classic Explorer context menu when set to `""`.
@@ -217,103 +224,108 @@ pub fn set_classic_windows_menu_override(use_classic: bool) -> Result<()> {
     Ok(())
 }
 
-/// Builds the default, clean Rexplorer context menu items for a given [`ContextTarget`].
+/// Builds the default, clean Rexplorer context menu items for a given [`ContextTarget`], labelled
+/// with `text` (see [`crate::i18n::Language::strings`]).
 #[must_use]
-pub fn default_items_for_target(target: &ContextTarget) -> Vec<MenuItem> {
+pub fn default_items_for_target(target: &ContextTarget, text: &MenuStrings) -> Vec<MenuItem> {
     match target {
-        ContextTarget::Desktop => desktop_menu_items(),
-        ContextTarget::File(path) => file_menu_items(path),
-        ContextTarget::Directory(_) => directory_menu_items(),
-        ContextTarget::Window { .. } => vec![classic_menu_item()],
+        ContextTarget::Desktop => desktop_menu_items(text),
+        ContextTarget::File(path) => file_menu_items(path, text),
+        ContextTarget::Directory(_) => directory_menu_items(text),
+        ContextTarget::Window { .. } => vec![classic_menu_item(text)],
     }
 }
 
-fn classic_menu_item() -> MenuItem {
+fn classic_menu_item(text: &MenuStrings) -> MenuItem {
     MenuItem::Action(MenuAction::new(
         ActionId::OpenClassicMenu,
-        "Classic Windows Menu",
+        text.classic_menu,
         Some("Shift+F10"),
     ))
 }
 
-fn desktop_menu_items() -> Vec<MenuItem> {
+fn desktop_menu_items(text: &MenuStrings) -> Vec<MenuItem> {
     vec![
         MenuItem::Action(MenuAction::new(
             ActionId::RefreshDesktop,
-            "Refresh",
+            text.refresh,
             Some("F5"),
         )),
         MenuItem::Action(MenuAction::new(
             ActionId::OpenTerminalHere,
-            "Open Terminal",
+            text.open_terminal,
             Some("Ctrl+Shift+T"),
         )),
         MenuItem::Separator,
         MenuItem::Action(MenuAction::new(
             ActionId::DisplaySettings,
-            "Display Settings",
+            text.display_settings,
             None,
         )),
-        MenuItem::Action(MenuAction::new(ActionId::Personalize, "Personalize", None)),
+        MenuItem::Action(MenuAction::new(
+            ActionId::Personalize,
+            text.personalize,
+            None,
+        )),
         MenuItem::Separator,
-        classic_menu_item(),
+        classic_menu_item(text),
     ]
 }
 
-fn file_menu_items(path: &Path) -> Vec<MenuItem> {
+fn file_menu_items(path: &Path, text: &MenuStrings) -> Vec<MenuItem> {
     let mut items = vec![MenuItem::Action(MenuAction::new(
         ActionId::Open,
-        "Open",
+        text.open,
         Some("Enter"),
     ))];
     if is_executable_path(path) {
         items.push(MenuItem::Action(MenuAction::new(
             ActionId::RunAsAdmin,
-            "Run as Administrator",
+            text.run_as_admin,
             None,
         )));
     }
-    items.extend(common_entry_actions());
+    items.extend(common_entry_actions(text));
     items
 }
 
-fn directory_menu_items() -> Vec<MenuItem> {
+fn directory_menu_items(text: &MenuStrings) -> Vec<MenuItem> {
     let mut items = vec![
-        MenuItem::Action(MenuAction::new(ActionId::Open, "Open", Some("Enter"))),
+        MenuItem::Action(MenuAction::new(ActionId::Open, text.open, Some("Enter"))),
         MenuItem::Action(MenuAction::new(
             ActionId::OpenInNewTab,
-            "Open in New Tab",
+            text.open_in_new_tab,
             Some("Ctrl+Enter"),
         )),
         MenuItem::Action(MenuAction::new(
             ActionId::OpenTerminalHere,
-            "Open Terminal Here",
+            text.open_terminal_here,
             None,
         )),
     ];
-    items.extend(common_entry_actions());
+    items.extend(common_entry_actions(text));
     items
 }
 
-fn common_entry_actions() -> [MenuItem; 7] {
+fn common_entry_actions(text: &MenuStrings) -> [MenuItem; 7] {
     [
         MenuItem::Separator,
         MenuItem::Action(MenuAction::new(
             ActionId::CopyPath,
-            "Copy Path",
+            text.copy_path,
             Some("Ctrl+Shift+C"),
         )),
-        MenuItem::Action(MenuAction::new(ActionId::Rename, "Rename", Some("F2"))),
+        MenuItem::Action(MenuAction::new(ActionId::Rename, text.rename, Some("F2"))),
         MenuItem::Action(
-            MenuAction::new(ActionId::DeleteToTrash, "Move to Trash", Some("Del")).destructive(),
+            MenuAction::new(ActionId::DeleteToTrash, text.move_to_trash, Some("Del")).destructive(),
         ),
         MenuItem::Separator,
         MenuItem::Action(MenuAction::new(
             ActionId::ShowProperties,
-            "Properties",
+            text.properties,
             Some("Alt+Enter"),
         )),
-        classic_menu_item(),
+        classic_menu_item(text),
     ]
 }
 
@@ -381,6 +393,40 @@ pub fn execute_action(action: &ActionId, target: &ContextTarget) -> Result<Actio
         | ActionId::RefreshDesktop
         | ActionId::Custom(_) => Ok(ActionOutcome::DelegatedToUi(action.clone())),
     }
+}
+
+/// Marks the clicks sent by [`show_classic_menu`], which the interceptor lets through.
+const REPLAYED_CLICK: usize = 0x5245_5850;
+
+/// Opens the original Windows menu at a screen position, by clicking there again.
+///
+/// # Errors
+/// Returns [`CoreError::Win32`] if the pointer cannot be moved.
+pub fn show_classic_menu(x: i32, y: i32) -> Result<()> {
+    let click = |flags| INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dwFlags: flags,
+                dwExtraInfo: REPLAYED_CLICK,
+                ..MOUSEINPUT::default()
+            },
+        },
+    };
+    let inputs = [click(MOUSEEVENTF_RIGHTDOWN), click(MOUSEEVENTF_RIGHTUP)];
+    let size = i32::try_from(size_of::<INPUT>()).unwrap_or_default();
+    // SAFETY: `inputs` holds two fully initialized mouse events.
+    unsafe {
+        SetCursorPos(x, y).map_err(|err| CoreError::from_windows("SetCursorPos", &err))?;
+        SendInput(&inputs, size);
+    }
+    Ok(())
+}
+
+/// Makes the desktop reload its icons.
+pub fn refresh_desktop() {
+    // SAFETY: This notification takes no item.
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
 }
 
 /// Returns `true` if a Win32 window class name corresponds to the Windows desktop surface.
@@ -538,36 +584,75 @@ unsafe extern "system" fn low_level_mouse_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if ncode == HC_ACTION.cast_signed()
-        && wparam.0 == WM_RBUTTONUP as usize
-        && let Some(slot) = ACTIVE_HOOK.get()
-        && let Ok(guard) = slot.try_lock()
-        && let Some(state) = guard.as_ref()
-        && state.enabled.load(Ordering::Relaxed)
-    {
+    let pressed = wparam.0 == WM_RBUTTONDOWN as usize;
+    let released = wparam.0 == WM_RBUTTONUP as usize;
+    if ncode == HC_ACTION.cast_signed() && (pressed || released) {
         // SAFETY: For `WH_MOUSE_LL` with `ncode == HC_ACTION`, `lparam` points to `MSLLHOOKSTRUCT`.
         let info = unsafe { *(lparam.0 as *const MSLLHOOKSTRUCT) };
-        let pt: POINT = info.pt;
-        // SAFETY: `WindowFromPoint` safely queries the window at screen coordinates `pt`.
-        let hwnd: HWND = unsafe { WindowFromPoint(pt) };
-        let class_name = read_window_class(hwnd);
-
-        if is_desktop_window_class(&class_name) {
-            let event = RightClickEvent {
-                x: pt.x,
-                y: pt.y,
-                hwnd: WindowHandle::from_raw(hwnd.0 as isize),
-                class_name,
-            };
-            if state.sender.send(event).is_ok() {
-                // Swallow the desktop right-click so Rexplorer renders its own liquid glass menu.
-                return LRESULT(1);
-            }
+        if info.dwExtraInfo != REPLAYED_CLICK && take_right_click(info.pt, pressed) {
+            return LRESULT(1);
         }
     }
 
     // SAFETY: Always delegate unhandled events down the Win32 hook chain.
     unsafe { CallNextHookEx(None::<HHOOK>, ncode, wparam, lparam) }
+}
+
+/// The press was kept from the desktop, so its release has to be too.
+static PRESS_TAKEN: AtomicBool = AtomicBool::new(false);
+
+/// Returns `true` when the click belongs to Rexplorer: the desktop receives neither its press nor
+/// its release, and an event is sent on release.
+fn take_right_click(pt: POINT, pressed: bool) -> bool {
+    if !pressed && !PRESS_TAKEN.swap(false, Ordering::Relaxed) {
+        return false;
+    }
+    let Some(slot) = ACTIVE_HOOK.get() else {
+        return false;
+    };
+    let Ok(guard) = slot.try_lock() else {
+        return !pressed;
+    };
+    let Some(state) = guard.as_ref() else {
+        return !pressed;
+    };
+
+    // SAFETY: `WindowFromPoint` safely queries the window at screen coordinates `pt`.
+    let hwnd: HWND = unsafe { WindowFromPoint(pt) };
+    let class_name = read_window_class(hwnd);
+    if pressed {
+        // Plenty of applications contain a list view: only the one of the desktop counts.
+        // SAFETY: Read-only query on a window handle.
+        let root = read_window_class(unsafe { GetAncestor(hwnd, GA_ROOT) });
+        let taken = state.enabled.load(Ordering::Relaxed)
+            && is_desktop_window_class(&class_name)
+            && matches!(root.as_str(), "Progman" | "WorkerW");
+        PRESS_TAKEN.store(taken, Ordering::Relaxed);
+        return taken;
+    }
+    let _ = state.sender.send(RightClickEvent {
+        x: pt.x,
+        y: pt.y,
+        hwnd: WindowHandle::from_raw(hwnd.0 as isize),
+        class_name,
+    });
+    true
+}
+
+/// `true` when a desktop icon, rather than empty space, is at this screen position.
+///
+/// Asks `explorer.exe`, so call it from a background thread, never from the hook.
+#[must_use]
+pub fn is_desktop_icon_at(x: i32, y: i32) -> bool {
+    crate::desktop::with_com(|| {
+        let mut object = None;
+        let mut child = VARIANT::default();
+        // SAFETY: Two valid out-pointers, released on drop; COM is ready on this thread.
+        let found =
+            unsafe { AccessibleObjectFromPoint(POINT { x, y }, &raw mut object, &raw mut child) };
+        // Child 0 is the list itself; the icons are numbered from 1.
+        found.is_ok() && i32::try_from(&child).is_ok_and(|child| child > 0)
+    })
 }
 
 fn read_window_class(hwnd: HWND) -> String {
@@ -656,19 +741,22 @@ mod tests {
 
     #[test]
     fn builds_appropriate_items_for_desktop_and_executables() {
-        let desktop_items = default_items_for_target(&ContextTarget::Desktop);
+        let text = &crate::i18n::Language::English.strings().menu;
+        let desktop_items = default_items_for_target(&ContextTarget::Desktop, text);
         assert!(desktop_items.iter().any(|item| matches!(
             item,
             MenuItem::Action(action) if action.id == ActionId::OpenClassicMenu
         )));
 
-        let exe_items = default_items_for_target(&ContextTarget::File(PathBuf::from("app.exe")));
+        let exe_items =
+            default_items_for_target(&ContextTarget::File(PathBuf::from("app.exe")), text);
         assert!(exe_items.iter().any(|item| matches!(
             item,
             MenuItem::Action(action) if action.id == ActionId::RunAsAdmin
         )));
 
-        let txt_items = default_items_for_target(&ContextTarget::File(PathBuf::from("notes.txt")));
+        let txt_items =
+            default_items_for_target(&ContextTarget::File(PathBuf::from("notes.txt")), text);
         assert!(!txt_items.iter().any(|item| matches!(
             item,
             MenuItem::Action(action) if action.id == ActionId::RunAsAdmin

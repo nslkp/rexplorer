@@ -47,7 +47,7 @@ impl WindowHandle {
         self.0
     }
 
-    const fn as_hwnd(self) -> HWND {
+    pub(crate) const fn as_hwnd(self) -> HWND {
         HWND(self.0 as *mut c_void)
     }
 }

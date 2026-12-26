@@ -29,28 +29,31 @@ Feuille de route de développement du workspace **Rexplorer** (*"A better Window
 - [x] Préparer la base shader WGSL (`wgpu`) pour les effets de réfraction / flou custom.
 
 ## Étape 3 — Installeur & OOBE (`crates/rexplorer-setup`)
-- [ ] Fenêtre Iced sans bordures avec flou DWM natif.
-- [ ] Écran **Welcome** (logo Rexplorer + bouton *Commencer*).
-- [ ] Écran **Options** (debloat Windows, point de restauration, service `rexplorer-svc`, refonte DWM `rexplorer-dwm`, écran de connexion `rexplorer-logon`, menu contextuel, remplacement IFEO de `taskmgr.exe`, installation du shell).
-- [ ] Inscription / démarrage du service Windows `rexplorer-svc` en `NT AUTHORITY\SYSTEM` (admin via UAC) et déploiement des DLLs `user-mode`.
-- [ ] Configuration IFEO pour `taskmgr.exe` (`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe` → valeur `Debugger` = `rexplorer-taskmgr.exe`), sans modifier `Taskmgr.exe`.
-- [ ] Écran **Progression / Fin** (suivi des étapes + écran *Welcome* post-redémarrage).
-- [ ] Ajouter les flags CLI (`clap`) :
-  - [ ] `--dry-run` pour tester l'UI et les animations sans modifier le système.
-  - [ ] `--restore` pour le rollback complet : désinscrire `rexplorer-svc`, décharger/retirer les DLLs, supprimer la valeur IFEO `Debugger` de `taskmgr.exe`, restaurer `dwm.exe`, `LogonUI.exe`, `Taskmgr.exe`, `explorer.exe` et le menu contextuel Windows classique.
+- [x] Fenêtre Iced sans bordures avec flou DWM natif.
+- [x] Écran **Welcome** (logo Rexplorer + bouton *Commencer*).
+- [x] Choix de la langue sur l'écran **Welcome** (7 langues les plus parlées : anglais, chinois, hindi, espagnol, arabe, français, bengali), détection de la langue de Windows et textes partagés dans `rexplorer-core::i18n`.
+- [x] Écran **Options** (debloat Windows, point de restauration, service `rexplorer-svc`, refonte DWM `rexplorer-dwm`, écran de connexion `rexplorer-logon`, menu contextuel, remplacement IFEO de `taskmgr.exe`, installation du shell).
+- [ ] Inscription / démarrage du service Windows `rexplorer-svc` en `NT AUTHORITY\SYSTEM` (admin via UAC) et déploiement des DLLs `user-mode`. *(Code écrit, verrouillé tant que `rexplorer-svc` est vide ; à tester en VM.)*
+- [ ] Configuration IFEO pour `taskmgr.exe` (`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe` → valeur `Debugger` = `rexplorer-taskmgr.exe`), sans modifier `Taskmgr.exe`. *(Code écrit, verrouillé tant que `rexplorer-taskmgr` est vide ; à tester en VM.)*
+- [x] Écran **Progression / Fin** (suivi des étapes + écran *Welcome* post-redémarrage).
+- [x] Ajouter les flags CLI (`clap`) :
+  - [x] `--dry-run` pour tester l'UI et les animations sans modifier le système.
+  - [x] `--restore` pour le rollback complet : désinscrire `rexplorer-svc`, décharger/retirer les DLLs, supprimer la valeur IFEO `Debugger` de `taskmgr.exe`, restaurer `dwm.exe`, `LogonUI.exe`, `Taskmgr.exe`, `explorer.exe` et le menu contextuel Windows classique.
 - [ ] Vérifier que `cargo check --workspace` et `cargo lint` passent.
 
 ## Étape 4 — Shell bureau (`crates/rexplorer-shell`) & Injection `user-mode` (`rexplorer-svc`, `rexplorer-dwm`, `rexplorer-logon`)
 *Tester d'abord le shell en parallèle de `explorer.exe` sans toucher à `Winlogon\Shell`. Tout ce qui touche à l'injection dans `dwm.exe` et `LogonUI.exe` doit obligatoirement être testé en VM avant déploiement sur la machine principale.*
 
 ### `crates/rexplorer-shell` (bin)
-- [ ] Barre supérieure fine ancrée via `SHAppBarMessage`.
-- [ ] Affichage de l'heure et du titre de la fenêtre active (`EnumWindows` / hooks dans `rexplorer-core`).
-- [ ] **Dock** en bas avec animations et lancement d'applis.
-- [ ] Centre de contrôle (Wi-Fi, volume, batterie, luminosité).
-- [ ] Zone de notification (systray).
-- [ ] **Spotlight** / recherche rapide et `Alt+Tab` custom.
-- [ ] Menu contextuel bureau / système (clic droit) rendu via `rexplorer-ui`, avec fallback propre vers le menu Windows classique.
+- [x] Barre supérieure fine ancrée via `SHAppBarMessage`.
+- [x] Affichage de l'heure et du titre de la fenêtre active (`EnumWindows` / hooks dans `rexplorer-core`).
+- [x] **Dock** en bas avec animations et lancement d'applis.
+- [x] Centre de contrôle (Wi-Fi, volume, batterie, luminosité).
+- [ ] Zone de notification (systray) : possible seulement une fois `explorer.exe` remplacé, car il reçoit seul les icônes des applications (à faire avec l'étape 6).
+- [x] **Spotlight** / recherche rapide et `Alt+Tab` custom.
+- [x] Menu contextuel bureau / système (clic droit) rendu via `rexplorer-ui`, avec fallback propre vers le menu Windows classique.
+- [x] Test de chaque élément seul : `cargo run -p rexplorer-shell -- --only bar,dock,control,search,switcher,menu`.
+- [ ] Masquage automatique du dock (`dock_auto_hide`, réglage pas encore pris en compte).
 
 ### `crates/rexplorer-svc` (bin — Service `NT AUTHORITY\SYSTEM`)
 - [ ] Implémenter le service Windows `rexplorer-svc.exe` (100 % `user-mode`, sans driver noyau ni BYOVD).
@@ -95,4 +98,4 @@ Feuille de route de développement du workspace **Rexplorer** (*"A better Window
 - [ ] Monitoring temps réel (hors thread UI) : CPU, RAM, GPU, disque et réseau avec graphiques temps réel minimalistes.
 - [ ] Gestion des processus : recherche/filtrage, arrêt (*kill*) et suspension/reprise des processus via `rexplorer-core`.
 - [ ] Brancher le remplacement propre de `Taskmgr.exe` via IFEO (`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe` → `Debugger` = `rexplorer-taskmgr.exe`) dans `rexplorer-setup` (interception de `Ctrl+Shift+Échap`, `Ctrl+Alt+Supp → Gestionnaire des tâches` et `taskmgr`, sans toucher au binaire système `Taskmgr.exe`).
-- [ ] Valider le rollback (`--restore` : suppression de la valeur IFEO `Debugger` et retour instantané au Gestionnaire des tâches Windows d'origine).
+- [ ] Valider le rollback (`--restore` : suppression de la valeur IFEO `Debugger` et retour instantané au Gestionnaire des tâches Windows d'origine).

@@ -22,6 +22,7 @@ use crate::widgets::{draw_pill_quad, draw_text_line, draw_vector_icon, scale_rec
 const SHADOW_INSET: f32 = 5.0;
 /// Row padding, measured from the widget bounds (5 px inside the visible slab).
 const MENU_PAD: f32 = SHADOW_INSET + 5.0;
+const DEFAULT_WIDTH: f32 = 272.0;
 const ROW_HEIGHT: f32 = 30.0;
 const SEPARATOR_HEIGHT: f32 = 11.0;
 const ICON_SIZE: f32 = 15.0;
@@ -77,7 +78,7 @@ impl<'a, Message> GlassContextMenu<'a, Message> {
             items: items.to_vec(),
             on_select: Box::new(on_select),
             open_generation: 0,
-            width: Length::Fixed(272.0),
+            width: Length::Fixed(DEFAULT_WIDTH),
         }
     }
 
@@ -96,15 +97,7 @@ impl<'a, Message> GlassContextMenu<'a, Message> {
     }
 
     fn total_height(&self) -> f32 {
-        let inner: f32 = self
-            .items
-            .iter()
-            .map(|item| match item {
-                MenuItem::Action(_) => ROW_HEIGHT,
-                MenuItem::Separator => SEPARATOR_HEIGHT,
-            })
-            .sum();
-        inner + MENU_PAD * 2.0
+        context_menu_size(&self.items).height
     }
 
     fn row_y(&self, index: usize) -> f32 {
@@ -478,6 +471,19 @@ impl<'a, Message: 'a> From<GlassContextMenu<'a, Message>> for Element<'a, Messag
     fn from(menu: GlassContextMenu<'a, Message>) -> Self {
         Self::new(menu)
     }
+}
+
+/// Size of a menu showing `items`, shadow included, to open a window that fits it.
+#[must_use]
+pub fn context_menu_size(items: &[MenuItem]) -> Size {
+    let rows: f32 = items
+        .iter()
+        .map(|item| match item {
+            MenuItem::Action(_) => ROW_HEIGHT,
+            MenuItem::Separator => SEPARATOR_HEIGHT,
+        })
+        .sum();
+    Size::new(DEFAULT_WIDTH, rows + MENU_PAD * 2.0)
 }
 
 /// Spring-animated *liquid glass* context menu with vector icons and gliding hover highlight.

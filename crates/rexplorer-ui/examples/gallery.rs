@@ -14,6 +14,7 @@ use rexplorer_core::context_menu::{
     ActionId, ContextTarget, MenuAction, MenuItem, default_items_for_target,
 };
 use rexplorer_core::dwm::BackdropType;
+use rexplorer_core::i18n::Language;
 use rexplorer_ui::{
     BackdropPreset, BackdropTexture, BadgeTone, ButtonVariant, DesignTokens, Icon, ResolvedTheme,
     Spacing, Typography, backdrop_wallpaper, badge, button, context_menu, glass_panel,
@@ -721,11 +722,12 @@ impl Gallery {
     }
 
     fn menu_items(&self) -> Vec<MenuItem> {
+        let text = &Language::system().strings().menu;
         if self.menu == 1 {
-            return default_items_for_target(&ContextTarget::Desktop);
+            return default_items_for_target(&ContextTarget::Desktop, text);
         }
         let target = ContextTarget::File(PathBuf::from("C:\\Program Files\\Rexplorer\\app.exe"));
-        let mut items = default_items_for_target(&target);
+        let mut items = default_items_for_target(&target, text);
         // Shows the disabled state.
         items.insert(
             1,

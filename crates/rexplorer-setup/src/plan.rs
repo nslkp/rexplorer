@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use clap::ValueEnum;
+use rexplorer_core::i18n::{Label, SetupStrings};
 use rexplorer_core::service;
 
 /// One installable option.
@@ -30,32 +31,16 @@ impl Component {
         Self::Logon,
     ];
 
-    pub const fn title(self) -> &'static str {
+    pub const fn label(self, text: &SetupStrings) -> Label {
         match self {
-            Self::RestorePoint => "Point de restauration",
-            Self::Debloat => "Alléger Windows",
-            Self::Shell => "Bureau Rexplorer",
-            Self::ContextMenu => "Menu du clic droit",
-            Self::TaskManager => "Gestionnaire des tâches",
-            Self::Service => "Service Rexplorer",
-            Self::Windows => "Style des fenêtres",
-            Self::Logon => "Écran de connexion",
-        }
-    }
-
-    pub const fn detail(self) -> &'static str {
-        match self {
-            Self::RestorePoint => "Windows garde une copie de ses réglages avant l'installation.",
-            Self::Debloat => {
-                "Coupe les widgets, les suggestions, Copilot et la recherche web. \
-                 Aucune application n'est supprimée."
-            }
-            Self::Shell => "Barre supérieure et dock à la place de la barre des tâches.",
-            Self::ContextMenu => "Un menu en verre, avec le menu Windows à portée de clic.",
-            Self::TaskManager => "S'ouvre avec Ctrl+Maj+Échap. Celui de Windows reste intact.",
-            Self::Service => "Applique le style des fenêtres et de l'écran de connexion.",
-            Self::Windows => "Bordures, ombres et boutons de toutes les applications.",
-            Self::Logon => "Nouvelle apparence. Ton mot de passe reste géré par Windows.",
+            Self::RestorePoint => text.restore_point,
+            Self::Debloat => text.debloat,
+            Self::Shell => text.shell,
+            Self::ContextMenu => text.context_menu,
+            Self::TaskManager => text.task_manager,
+            Self::Service => text.service,
+            Self::Windows => text.windows,
+            Self::Logon => text.logon,
         }
     }
 
@@ -192,17 +177,17 @@ pub enum Step {
 }
 
 impl Step {
-    pub const fn label(self) -> &'static str {
+    pub const fn label(self, text: &SetupStrings) -> &'static str {
         match self {
-            Self::RestorePoint => "Créer le point de restauration",
-            Self::Backup => "Sauvegarder les réglages actuels",
-            Self::Deploy => "Copier Rexplorer",
-            Self::Debloat => "Alléger Windows",
-            Self::ContextMenu => "Activer le menu du clic droit",
-            Self::TaskManager => "Installer le gestionnaire des tâches",
-            Self::Service => "Démarrer le service",
-            Self::Shell => "Installer le bureau",
-            Self::Welcome => "Préparer l'écran de bienvenue",
+            Self::RestorePoint => text.step_restore_point,
+            Self::Backup => text.step_backup,
+            Self::Deploy => text.step_deploy,
+            Self::Debloat => text.step_debloat,
+            Self::ContextMenu => text.step_context_menu,
+            Self::TaskManager => text.step_task_manager,
+            Self::Service => text.step_service,
+            Self::Shell => text.step_shell,
+            Self::Welcome => text.step_welcome,
         }
     }
 

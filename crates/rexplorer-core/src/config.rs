@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::context_menu::ContextMenuConfig;
 use crate::dwm::{BackdropType, CornerPreference};
 use crate::error::Result;
+use crate::i18n::Language;
 use crate::paths;
 use crate::window_frames::WindowFrameTheme;
 
@@ -58,6 +59,9 @@ pub struct ShellConfig {
     pub dock_auto_hide: bool,
     /// Display seconds in the top bar clock.
     pub show_clock_seconds: bool,
+    /// Applications kept in the dock, by application ID. `None` until the user changes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dock_apps: Option<Vec<String>>,
 }
 
 impl Default for ShellConfig {
@@ -66,6 +70,7 @@ impl Default for ShellConfig {
             top_bar_height: 32,
             dock_auto_hide: false,
             show_clock_seconds: false,
+            dock_apps: None,
         }
     }
 }
@@ -90,6 +95,9 @@ impl Default for LoggingConfig {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RexplorerConfig {
+    /// Interface language, or `None` to follow Windows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<Language>,
     /// Visual theme mode.
     pub theme: ThemeMode,
     /// Native DWM & liquid glass settings.
@@ -102,6 +110,14 @@ pub struct RexplorerConfig {
     pub shell: ShellConfig,
     /// Logging verbosity settings.
     pub logging: LoggingConfig,
+}
+
+impl RexplorerConfig {
+    /// Language to display: the chosen one, or else the language of Windows.
+    #[must_use]
+    pub fn interface_language(&self) -> Language {
+        self.language.unwrap_or_else(Language::system)
+    }
 }
 
 /// Returns the default configuration file path (`%APPDATA%\Rexplorer\config.toml`).
@@ -185,6 +201,7 @@ mod tests {
         let path = dir.join("config.toml");
 
         let mut cfg = RexplorerConfig {
+            language: Some(Language::Hindi),
             theme: ThemeMode::Dark,
             ..Default::default()
         };

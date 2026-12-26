@@ -8,43 +8,54 @@ mod plan;
 
 use std::process::ExitCode;
 
-use clap::Parser;
-use rexplorer_core::{admin, logs, restore, session};
+use clap::{CommandFactory, FromArgMatches, Parser};
+use rexplorer_core::i18n::{CliStrings, Language};
+use rexplorer_core::{admin, config, logs, restore, session};
 
 use crate::plan::{Component, Selection};
 
 const OWN_CONSOLE: &str = "--own-console";
 
-/// Installe Rexplorer, ou remet Windows comme avant.
+/// Command line. The help texts are filled in by [`parse`], in the language of the interface.
 #[derive(Debug, Parser)]
+#[allow(clippy::struct_excessive_bools)] // One per command-line flag.
 #[command(name = "rexplorer-setup", version)]
 struct Cli {
-    /// Simule l'installation (ou la restauration) sans rien modifier
     #[arg(long)]
     dry_run: bool,
 
-    /// Retire Rexplorer et remet Windows comme avant
     #[arg(long, conflicts_with_all = ["apply", "welcome"])]
     restore: bool,
 
-    /// Affiche l'écran de bienvenue, comme après le redémarrage
     #[arg(long, conflicts_with = "apply")]
     welcome: bool,
 
-    /// Installe directement ces options (utilisé après la demande d'autorisation)
+    // Installs these options right away; used after the elevation prompt.
     #[arg(long, hide = true, value_delimiter = ',', conflicts_with = "dry_run")]
     apply: Option<Vec<Component>>,
 
-    /// Ouvre une console séparée (utilisé après la demande d'autorisation)
+    // Opens a separate console; used after the elevation prompt.
     #[arg(long, hide = true)]
     own_console: bool,
+}
+
+fn parse(text: &'static CliStrings) -> Cli {
+    let matches = Cli::command()
+        .about(text.about)
+        .mut_arg("dry_run", |arg| arg.help(text.help_dry_run))
+        .mut_arg("restore", |arg| arg.help(text.help_restore))
+        .mut_arg("welcome", |arg| arg.help(text.help_welcome))
+        .get_matches();
+    Cli::from_arg_matches(&matches).unwrap_or_else(|err| err.exit())
 }
 
 fn main() -> ExitCode {
     // Must come before parsing, so `--help` and argument errors reach the terminal.
     let own_console = std::env::args().any(|arg| arg == OWN_CONSOLE);
     let has_console = !own_console && session::attach_parent_console();
-    let cli = Cli::parse();
+    let language = config::load().unwrap_or_default().interface_language();
+    let text = &language.strings().cli;
+    let cli = parse(text);
 
     let _ = logs::init(&logs::LogConfig {
         console: false,
@@ -56,9 +67,9 @@ fn main() -> ExitCode {
             // Fails when output is already redirected; printing then works anyway.
             let _ = session::open_console();
         }
-        let code = run_restore(cli.dry_run);
+        let code = run_restore(cli.dry_run, language);
         if own_console {
-            println!("\nAppuie sur Entrée pour fermer.");
+            println!("\n{}", text.press_enter);
             let _ = std::io::stdin().read_line(&mut String::new());
         }
         return code;
@@ -75,30 +86,36 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(%err, "Could not open the window");
-            eprintln!("Impossible d'ouvrir la fenêtre : {err}");
+            eprintln!("{}", fill(text.window_failed, err));
             ExitCode::FAILURE
         }
     }
 }
 
-fn run_restore(dry_run: bool) -> ExitCode {
+/// Puts `value` in place of the `{}` of a translated text.
+fn fill(template: &str, value: impl ToString) -> String {
+    template.replace("{}", &value.to_string())
+}
+
+fn run_restore(dry_run: bool, language: Language) -> ExitCode {
+    let text = &language.strings().cli;
     let result = if dry_run {
-        preview_restore()
+        preview_restore(text)
     } else {
-        restore_windows()
+        restore_windows(language)
     };
     result.unwrap_or_else(|err| {
-        eprintln!("Restauration impossible : {err}");
+        eprintln!("{}", fill(text.restore_failed, err));
         ExitCode::FAILURE
     })
 }
 
-fn preview_restore() -> rexplorer_core::Result<ExitCode> {
+fn preview_restore(text: &CliStrings) -> rexplorer_core::Result<ExitCode> {
     let changes = restore::preview(None)?;
     if changes.is_empty() {
-        println!("Rien à restaurer : Windows est déjà dans son état d'origine.");
+        println!("{}", text.nothing_to_restore);
     } else {
-        println!("Simulation, rien n'est modifié. La restauration ferait :");
+        println!("{}", text.preview_header);
         for change in changes {
             println!("  - {change}");
         }
@@ -106,29 +123,28 @@ fn preview_restore() -> rexplorer_core::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn restore_windows() -> rexplorer_core::Result<ExitCode> {
+fn restore_windows(language: Language) -> rexplorer_core::Result<ExitCode> {
+    let text = &language.strings().cli;
     if !admin::is_elevated()? {
         admin::relaunch_elevated(Some(&["--restore", OWN_CONSOLE]))?;
-        println!("La restauration continue dans la fenêtre administrateur.");
+        println!("{}", text.continues_as_admin);
         return Ok(ExitCode::SUCCESS);
     }
 
-    println!("Restauration de Windows...");
-    let report = engine::roll_back()?;
+    println!("{}", text.restoring);
+    let report = engine::roll_back(&language.strings().setup)?;
     if report.used_fallback_defaults {
-        println!("Aucune sauvegarde utilisable : réglages Windows par défaut appliqués.");
+        println!("{}", text.no_backup);
     }
-    println!("Bureau Windows : {}", report.restored_shell);
-    println!(
-        "Réglages remis : {}",
-        report.restored_entries + report.deleted_entries
-    );
-    println!("Fichiers retirés : {}", report.removed_files);
+    println!("{}", fill(text.restored_shell, &report.restored_shell));
+    let settings = report.restored_entries + report.deleted_entries;
+    println!("{}", fill(text.restored_settings, settings));
+    println!("{}", fill(text.removed_files, report.removed_files));
     if report.failures.is_empty() {
-        println!("Terminé. Redémarre pour finir.");
+        println!("{}", text.restore_done);
         return Ok(ExitCode::SUCCESS);
     }
-    println!("Windows a refusé ces éléments, le reste est restauré :");
+    println!("{}", text.restore_partial);
     for failure in &report.failures {
         println!("  - {failure}");
     }
@@ -137,8 +153,6 @@ fn restore_windows() -> rexplorer_core::Result<ExitCode> {
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
-
     use super::*;
 
     #[test]

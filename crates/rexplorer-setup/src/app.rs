@@ -1,18 +1,19 @@
 //! Installer window: Welcome, options, progress and result screens.
 
 use iced::keyboard::{self, Key, key::Named};
-use iced::widget::{column, container, mouse_area, row, scrollable, space, svg, text};
+use iced::widget::{Row, column, container, mouse_area, row, scrollable, space, svg, text};
 use iced::{
     Alignment, Background, Border, Color, Element, Length, Padding, Size, Subscription, Task,
     Theme, window,
 };
+use rexplorer_core::i18n::{Language, SetupStrings};
 use rexplorer_core::{admin, config, session};
 use rexplorer_ui::tokens::with_alpha;
 use rexplorer_ui::{
     BadgeTone, ButtonVariant, DesignTokens, GlassButton, Icon, RadiusTokens, Spacing, Spring,
     Typography, badge, button, glass_panel, logo_svg_handle, progress_bar, rasterize_svg_rgba,
-    scrollable_style, separator, to_iced_theme, toggler, window_controls, window_effects,
-    window_style,
+    scrollable_style, segmented, separator, to_iced_theme, toggler, window_controls,
+    window_effects, window_style,
 };
 
 use crate::engine::{self, Event};
@@ -41,7 +42,7 @@ pub fn run(start: Start, dry_run: bool) -> iced::Result {
         Setup::update,
         Setup::view,
     )
-    .title("Installation de Rexplorer")
+    .title(|setup: &Setup| setup.text().window_title.to_owned())
     .theme(|setup: &Setup| to_iced_theme(&setup.tokens))
     .style(|setup: &Setup, _theme: &Theme| window_style(&setup.tokens))
     .subscription(Setup::subscription)
@@ -122,6 +123,7 @@ pub enum Message {
     Key(Named),
     Back,
     ShowOptions,
+    SetLanguage(usize),
     Toggle(Component, bool),
     Install,
     Relaunched(Result<(), String>),
@@ -135,6 +137,9 @@ pub enum Message {
 struct Setup {
     tokens: DesignTokens,
     dry_run: bool,
+    language: Language,
+    /// Set once the user picks a language, so it is only saved when they did.
+    language_changed: bool,
     window: Option<(window::Id, u64)>,
     screen: Screen,
     entrance: Spring,
@@ -145,9 +150,12 @@ struct Setup {
 
 impl Setup {
     fn boot(start: Start, dry_run: bool) -> (Self, Task<Message>) {
+        let settings = config::load().unwrap_or_default();
         let mut state = Self {
-            tokens: DesignTokens::from_core_config(&config::load().unwrap_or_default()),
+            tokens: DesignTokens::from_core_config(&settings),
             dry_run,
+            language: settings.interface_language(),
+            language_changed: false,
             window: None,
             screen: Screen::Welcome,
             entrance: Spring::smooth(0.0),
@@ -190,6 +198,27 @@ impl Setup {
         Subscription::batch(all)
     }
 
+    fn text(&self) -> &'static SetupStrings {
+        &self.language.strings().setup
+    }
+
+    /// Remembers the chosen language for every Rexplorer program. A simulation saves nothing.
+    fn save_language(&mut self) {
+        if self.dry_run || !std::mem::take(&mut self.language_changed) {
+            return;
+        }
+        let language = self.language;
+        std::thread::spawn(move || {
+            let result = config::load().and_then(|mut settings| {
+                settings.language = Some(language);
+                config::save(&settings)
+            });
+            if let Err(err) = result {
+                tracing::warn!(%err, "Could not save the language");
+            }
+        });
+    }
+
     fn go_to(&mut self, screen: Screen) {
         self.screen = screen;
         self.notice = None;
@@ -212,7 +241,7 @@ impl Setup {
             outcome: Outcome::Running,
         }));
         Task::run(
-            engine::install(self.selection.clone(), self.dry_run),
+            engine::install(self.selection.clone(), self.language, self.dry_run),
             Message::Engine,
         )
     }
@@ -272,22 +301,31 @@ impl Setup {
                 }
             }
             Message::Back => self.go_to(Screen::Welcome),
-            Message::ShowOptions => self.go_to(Screen::Options),
+            Message::ShowOptions => {
+                self.save_language();
+                self.go_to(Screen::Options);
+            }
+            Message::SetLanguage(index) => {
+                if let Some(&language) = Language::ALL.get(index) {
+                    self.language = language;
+                    self.language_changed = true;
+                }
+            }
             Message::Toggle(component, on) => self.selection.set(component, on),
             Message::Install => return self.install(),
             Message::Relaunched(Ok(())) => return iced::exit(),
             Message::Relaunched(Err(error)) => {
                 tracing::warn!(%error, "Elevation refused");
                 self.waiting_for_elevation = false;
-                self.notice =
-                    Some("Autorisation refusée. Rien n'a été modifié sur ton PC.".to_owned());
+                self.notice = Some(self.text().elevation_refused.to_owned());
             }
             Message::Engine(event) => self.on_engine(event),
             Message::RollBack => {
+                let text = self.text();
                 if let Screen::Progress(progress) = &mut self.screen {
                     progress.outcome = Outcome::RollingBack;
                     return blocking(
-                        || match engine::roll_back() {
+                        move || match engine::roll_back(text) {
                             Ok(report) => report.failures,
                             Err(err) => vec![err.to_string()],
                         },
@@ -315,7 +353,7 @@ impl Setup {
             }
             Message::RestartFailed(error) => {
                 tracing::warn!(%error, "Restart refused");
-                self.notice = Some("Windows a refusé de redémarrer. Fais-le à la main.".to_owned());
+                self.notice = Some(self.text().restart_refused.to_owned());
             }
         }
         Task::none()
@@ -354,20 +392,23 @@ impl Setup {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        let text = self.text();
         let screen = match &self.screen {
             Screen::Welcome => self.hero(
                 "Rexplorer",
-                "Un meilleur bureau pour Windows.",
-                "Commencer",
+                text.tagline,
+                text.start,
                 Message::ShowOptions,
+                Some(self.language_picker()),
             ),
             Screen::Options => self.options(),
             Screen::Progress(progress) => self.progress(progress),
             Screen::AfterRestart => self.hero(
-                "Bienvenue dans Rexplorer",
-                "Tout est en place.",
-                "C'est parti",
+                text.after_restart.title,
+                text.after_restart.detail,
+                text.lets_go,
                 Message::Close,
+                None,
             ),
         };
         let offset = (1.0 - self.entrance.value).max(0.0) * ENTRANCE;
@@ -390,7 +431,7 @@ impl Setup {
         .height(22.0)
         .align_y(Alignment::Center);
         if self.dry_run {
-            bar = bar.push(badge(t, "Simulation", BadgeTone::Accent));
+            bar = bar.push(badge(t, self.text().simulation, BadgeTone::Accent));
         }
         mouse_area(container(bar).padding([14.0, 18.0]))
             .on_press(Message::Drag)
@@ -403,6 +444,7 @@ impl Setup {
         subtitle: &'a str,
         action: &'a str,
         on_press: Message,
+        extra: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
         let p = self.tokens.palette;
         container(
@@ -419,6 +461,7 @@ impl Setup {
                     .padding([10.0, 34.0])
                     .on_press(on_press),
             ]
+            .push(extra.map(|extra| container(extra).padding(Padding::ZERO.top(Spacing::XXL))))
             .spacing(Spacing::SM)
             .align_x(Alignment::Center),
         )
@@ -428,12 +471,45 @@ impl Setup {
         .into()
     }
 
+    fn language_picker(&self) -> Element<'_, Message> {
+        let selected = Language::ALL
+            .iter()
+            .position(|&language| language == self.language)
+            .unwrap_or_default();
+        segmented(
+            &self.tokens,
+            Language::ALL.map(Language::native_name),
+            selected,
+            Message::SetLanguage,
+        )
+        .width(600.0)
+        .into()
+    }
+
+    /// Lays out `items` in reading order: right to left in Arabic.
+    fn line<'a, const N: usize>(&self, mut items: [Element<'a, Message>; N]) -> Row<'a, Message> {
+        if self.language.is_right_to_left() {
+            items.reverse();
+        }
+        row(items).align_y(Alignment::Center)
+    }
+
+    /// Side where lines of text begin.
+    fn leading(&self) -> Alignment {
+        if self.language.is_right_to_left() {
+            Alignment::End
+        } else {
+            Alignment::Start
+        }
+    }
+
     fn options(&self) -> Element<'_, Message> {
         let t = &self.tokens;
+        let labels = self.text();
         let groups = [
-            ("Avant de commencer", &Component::ALL[..2]),
-            ("Bureau", &Component::ALL[2..5]),
-            ("Apparence de Windows", &Component::ALL[5..]),
+            (labels.group_before, &Component::ALL[..2]),
+            (labels.group_desktop, &Component::ALL[2..5]),
+            (labels.group_appearance, &Component::ALL[5..]),
         ];
         let mut list = column![].spacing(Spacing::XL);
         for (title, components) in groups {
@@ -451,13 +527,16 @@ impl Setup {
                         .padding([4.0, 18.0])
                         .width(Length::Fill),
                 ]
+                .align_x(self.leading())
                 .spacing(Spacing::SM),
             );
         }
 
         let ready = !self.selection.is_empty() && !self.waiting_for_elevation;
         column![
-            container(self.strong("Choisis ce que tu installes", Typography::TITLE))
+            container(self.strong(labels.choose, Typography::TITLE))
+                .width(Length::Fill)
+                .align_x(self.leading())
                 .padding(Padding::from([4.0, 32.0]).bottom(18.0)),
             scrollable(container(list).padding(Padding::from([0.0, 28.0]).bottom(20.0)))
                 .height(Length::Fill)
@@ -471,12 +550,14 @@ impl Setup {
             separator(t),
             self.footer(
                 self.notice.as_deref().unwrap_or_default(),
-                row![
-                    self.action("Retour", ButtonVariant::Secondary)
-                        .on_press(Message::Back),
-                    self.action("Installer", ButtonVariant::Primary)
-                        .on_press_maybe(ready.then_some(Message::Install)),
-                ],
+                self.line([
+                    self.action(labels.back, ButtonVariant::Secondary)
+                        .on_press(Message::Back)
+                        .into(),
+                    self.action(labels.install, ButtonVariant::Primary)
+                        .on_press_maybe(ready.then_some(Message::Install))
+                        .into(),
+                ]),
             ),
         ]
         .into()
@@ -486,79 +567,66 @@ impl Setup {
         let t = &self.tokens;
         let ready = self.dry_run || component.is_ready();
         let p = t.palette;
-        let mut line = row![
-            column![
-                text(component.title())
-                    .size(Typography::BODY)
-                    .color(if ready {
-                        p.text_primary
-                    } else {
-                        p.text_secondary
-                    }),
-                text(component.detail())
-                    .size(Typography::CAPTION)
-                    .color(p.text_secondary),
-            ]
-            .spacing(2.0)
-            .width(Length::Fill),
+        let label = component.label(self.text());
+        let description = column![
+            text(label.title).size(Typography::BODY).color(if ready {
+                p.text_primary
+            } else {
+                p.text_secondary
+            }),
+            text(label.detail)
+                .size(Typography::CAPTION)
+                .color(p.text_secondary),
         ]
-        .spacing(Spacing::LG)
-        .padding([11.0, 0.0])
-        .align_y(Alignment::Center);
-        line = if ready {
-            line.push(
-                toggler(t, self.selection.contains(component))
-                    .on_toggle(move |on| Message::Toggle(component, on)),
-            )
+        .align_x(self.leading())
+        .spacing(2.0)
+        .width(Length::Fill);
+        let control: Element<'_, Message> = if ready {
+            toggler(t, self.selection.contains(component))
+                .on_toggle(move |on| Message::Toggle(component, on))
+                .into()
         } else {
-            line.push(badge(t, "Bientôt", BadgeTone::Neutral))
+            badge(t, self.text().soon, BadgeTone::Neutral).into()
         };
-        line.into()
+        self.line([description.into(), control])
+            .spacing(Spacing::LG)
+            .padding([11.0, 0.0])
+            .into()
     }
 
     fn progress<'a>(&'a self, progress: &'a Progress) -> Element<'a, Message> {
         let t = &self.tokens;
         let p = t.palette;
-        let (title, detail) = match &progress.outcome {
-            Outcome::Running => ("Installation en cours", "Garde ton PC allumé."),
-            Outcome::Installed if self.dry_run => {
-                ("Simulation terminée", "Rien n'a été modifié sur ton PC.")
-            }
-            Outcome::Installed => (
-                "Rexplorer est installé",
-                "Redémarre pour que tout soit pris en compte.",
-            ),
-            Outcome::Failed(_) if progress.modified_windows() => (
-                "L'installation s'est arrêtée",
-                "Tu peux annuler ce qui a déjà été fait.",
-            ),
-            Outcome::Failed(_) => (
-                "L'installation s'est arrêtée",
-                "Rien n'a été modifié sur ton PC.",
-            ),
-            Outcome::RollingBack => ("Annulation en cours", "Garde ton PC allumé."),
-            Outcome::RolledBack(failures) if failures.is_empty() => {
-                ("Tout est annulé", "Windows est revenu à son état d'avant.")
-            }
-            Outcome::RolledBack(_) => (
-                "Annulation incomplète",
-                "Windows a refusé certains éléments. Le reste est restauré.",
-            ),
+        let labels = self.text();
+        let status = match &progress.outcome {
+            Outcome::Running => labels.running,
+            Outcome::Installed if self.dry_run => labels.simulated,
+            Outcome::Installed => labels.installed,
+            Outcome::Failed(_) if progress.modified_windows() => labels.failed_modified,
+            Outcome::Failed(_) => labels.failed_untouched,
+            Outcome::RollingBack => labels.rolling_back,
+            Outcome::RolledBack(failures) if failures.is_empty() => labels.rolled_back,
+            Outcome::RolledBack(_) => labels.rolled_back_partly,
         };
 
-        let mut steps = column![].spacing(Spacing::MD);
+        let mut steps = column![]
+            .align_x(self.leading())
+            .width(Length::Fill)
+            .spacing(Spacing::MD);
         for &(step, state) in &progress.steps {
             let color = match state {
                 StepState::Waiting => p.text_secondary,
                 _ => p.text_primary,
             };
             steps = steps.push(
-                row![
+                self.line([
                     self.marker(state),
-                    text(step.label()).size(Typography::BODY).color(color),
-                ]
-                .spacing(Spacing::MD)
-                .align_y(Alignment::Center),
+                    text(step.label(labels))
+                        .size(Typography::BODY)
+                        .color(color)
+                        .into(),
+                ])
+                .spacing(Spacing::MD),
             );
         }
         let errors = match &progress.outcome {
@@ -572,13 +640,14 @@ impl Setup {
 
         column![
             column![
-                self.strong(title, Typography::DISPLAY),
-                text(detail)
+                self.strong(status.title, Typography::DISPLAY),
+                text(status.detail)
                     .size(Typography::HEADING)
                     .color(p.text_secondary),
                 space().height(Spacing::SM),
                 progress_bar(t, 0.0..=1.0, progress.fraction()).length(Length::Fill),
             ]
+            .align_x(self.leading())
             .spacing(Spacing::XS)
             .padding(Padding::from([4.0, 32.0]).bottom(20.0)),
             scrollable(
@@ -599,48 +668,48 @@ impl Setup {
         .into()
     }
 
-    fn progress_actions(&self, progress: &Progress) -> iced::widget::Row<'_, Message> {
-        let close = |label| {
+    fn progress_actions(&self, progress: &Progress) -> Row<'_, Message> {
+        let labels = self.text();
+        let secondary = |label, message| {
             self.action(label, ButtonVariant::Secondary)
-                .on_press(Message::Close)
+                .on_press(message)
+                .into()
+        };
+        let primary = |label, message| {
+            self.action(label, ButtonVariant::Primary)
+                .on_press(message)
+                .into()
         };
         match &progress.outcome {
             Outcome::Running | Outcome::RollingBack => row![],
-            Outcome::Installed => row![
-                close("Plus tard"),
-                self.action("Redémarrer", ButtonVariant::Primary)
-                    .on_press(Message::Restart),
-            ],
-            Outcome::Failed(_) if progress.modified_windows() => row![
-                close("Fermer"),
-                self.action("Tout annuler", ButtonVariant::Primary)
-                    .on_press(Message::RollBack),
-            ],
-            Outcome::Failed(_) => row![
-                close("Fermer"),
-                self.action("Retour aux options", ButtonVariant::Primary)
-                    .on_press(Message::ShowOptions),
-            ],
-            Outcome::RolledBack(_) => row![close("Fermer")],
+            Outcome::Installed => self.line([
+                secondary(labels.later, Message::Close),
+                primary(labels.restart, Message::Restart),
+            ]),
+            Outcome::Failed(_) if progress.modified_windows() => self.line([
+                secondary(labels.close, Message::Close),
+                primary(labels.undo_all, Message::RollBack),
+            ]),
+            Outcome::Failed(_) => self.line([
+                secondary(labels.close, Message::Close),
+                primary(labels.back_to_options, Message::ShowOptions),
+            ]),
+            Outcome::RolledBack(_) => self.line([secondary(labels.close, Message::Close)]),
         }
     }
 
-    fn footer<'a>(
-        &self,
-        notice: &'a str,
-        actions: iced::widget::Row<'a, Message>,
-    ) -> Element<'a, Message> {
+    fn footer<'a>(&self, notice: &'a str, actions: Row<'a, Message>) -> Element<'a, Message> {
         container(
-            row![
+            self.line([
                 text(notice)
                     .size(Typography::CAPTION)
                     .color(self.tokens.palette.warning)
-                    .width(Length::Fill),
-                actions.spacing(Spacing::SM),
-            ]
+                    .width(Length::Fill)
+                    .into(),
+                actions.spacing(Spacing::SM).into(),
+            ])
             .spacing(Spacing::LG)
-            .height(36.0)
-            .align_y(Alignment::Center),
+            .height(36.0),
         )
         .padding([14.0, 28.0])
         .into()
