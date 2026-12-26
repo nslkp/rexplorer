@@ -13,7 +13,7 @@ Feuille de route de développement du workspace **Rexplorer** (*"A better Window
   - [x] Sauvegarder `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\Shell` (et les clés de debloat) en JSON/TOML.
   - [x] Implémenter la fonction de restauration complète vers Windows par défaut.
   - [x] Sauvegarder et restaurer les paramètres de bordures/contours DWM et la configuration des menus contextuels.
-  - [ ] Étendre `restore` pour désinscrire proprement `rexplorer-svc`, décharger/retirer les DLLs injectées, supprimer la valeur IFEO `Debugger` de `taskmgr.exe` et restaurer `dwm.exe`, `LogonUI.exe` et `Taskmgr.exe` à l'état d'origine.
+  - [x] Étendre `restore` pour désinscrire proprement `rexplorer-svc`, décharger/retirer les DLLs injectées, supprimer la valeur IFEO `Debugger` de `taskmgr.exe` et restaurer `dwm.exe`, `LogonUI.exe` et `Taskmgr.exe` à l'état d'origine.
 - [x] Module `config` : lecture/écriture de la config globale via `serde` / `toml` + `dirs`.
 - [x] Module `window_frames` / `dwm_theme` : personnalisation des contours, bordures, coins arrondis, boutons, couleurs d'accentuation et ombres DWM (priorité aux APIs officielles `DwmSetWindowAttribute` + clés registre, architecture modulaire pour les fenêtres tierces, avec sauvegarde/restauration des valeurs par défaut).
 - [x] Module `context_menu` : interception du clic droit et exécution des actions système, avec bascule / fallback propre vers le menu contextuel Windows classique.

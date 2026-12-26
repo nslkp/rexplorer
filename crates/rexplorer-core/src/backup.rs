@@ -16,6 +16,7 @@ use crate::context_menu;
 use crate::error::{CoreError, Result};
 use crate::paths;
 use crate::registry::{self, Hive, RegistryValue};
+use crate::service;
 use crate::window_frames;
 
 /// Current backup snapshot file schema version.
@@ -150,6 +151,7 @@ pub fn default_tracked_targets() -> Vec<RegistryTarget> {
 
     targets.extend(window_frames::tracked_registry_targets());
     targets.extend(context_menu::tracked_registry_targets());
+    targets.extend(service::tracked_registry_targets());
     targets
 }
 
@@ -408,6 +410,11 @@ mod tests {
             entry
                 .subkey
                 .eq_ignore_ascii_case(context_menu::CLASSIC_MENU_CLSID_SUBKEY)
+        }));
+        assert!(snapshot.entries.iter().any(|entry| {
+            entry
+                .subkey
+                .eq_ignore_ascii_case(service::TASKMGR_IFEO_SUBKEY)
         }));
     }
 }

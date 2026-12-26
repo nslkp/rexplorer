@@ -39,3 +39,11 @@ pub fn logs_dir() -> Result<PathBuf> {
 pub fn backups_dir() -> Result<PathBuf> {
     Ok(data_dir()?.join("backups"))
 }
+
+/// Returns `%LOCALAPPDATA%\Rexplorer\bin` (deployed service executable and `user-mode` DLLs).
+///
+/// # Errors
+/// Returns [`CoreError::MissingDirectory`] if the OS local data directory cannot be resolved.
+pub fn bin_dir() -> Result<PathBuf> {
+    Ok(data_dir()?.join("bin"))
+}

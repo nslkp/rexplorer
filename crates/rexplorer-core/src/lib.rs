@@ -11,6 +11,7 @@ pub mod logs;
 pub mod paths;
 pub mod registry;
 pub mod restore;
+pub mod service;
 pub mod window_frames;
 
 pub use error::{CoreError, Result};
