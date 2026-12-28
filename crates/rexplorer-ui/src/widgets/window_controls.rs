@@ -1,12 +1,17 @@
 //! Close / minimize / zoom buttons for undecorated Rexplorer windows.
 
-use iced::widget::{Row, button, container, row, svg};
-use iced::{Background, Border, Color, Padding, Theme};
+use iced::widget::{Row, button, column, container, mouse_area, row, space, svg};
+use iced::window::Direction;
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Theme, mouse};
 
 use crate::icons::Icon;
 use crate::tokens::{DesignTokens, Palette, RadiusTokens, mix};
 
 const DIAMETER: f32 = 14.0;
+/// Thickness of the edges that resize the window.
+const RESIZE_GRIP: f32 = 6.0;
+/// Its corners reach further in, because the window is rounded.
+const CORNER_GRIP: f32 = 16.0;
 
 /// Leading window controls, ordered close, minimize, zoom.
 ///
@@ -62,4 +67,47 @@ pub fn window_controls<'a, Message: Clone + 'a>(
         control(Icon::Zoom, p.success, on_zoom),
     ]
     .spacing(8.0)
+}
+
+/// Invisible grips restoring edge resizing on the undecorated window. Goes above everything else.
+#[must_use]
+pub fn resize_frame<'a, Message: Clone + 'a>(
+    on_resize: impl Fn(Direction) -> Message,
+) -> Element<'a, Message> {
+    let grip = |direction, interaction, width, height| {
+        mouse_area(space().width(width).height(height))
+            .interaction(interaction)
+            .on_press(on_resize(direction))
+    };
+    let edge = Length::Fixed(RESIZE_GRIP);
+    let corner = Length::Fixed(CORNER_GRIP);
+    let fill = Length::Fill;
+    let (nwse, nesw) = (
+        mouse::Interaction::ResizingDiagonallyDown,
+        mouse::Interaction::ResizingDiagonallyUp,
+    );
+    let (ew, ns) = (
+        mouse::Interaction::ResizingHorizontally,
+        mouse::Interaction::ResizingVertically,
+    );
+    column![
+        row![
+            grip(Direction::NorthWest, nwse, corner, corner),
+            grip(Direction::North, ns, fill, edge),
+            grip(Direction::NorthEast, nesw, corner, corner),
+        ],
+        row![
+            grip(Direction::West, ew, edge, fill),
+            space::horizontal(),
+            grip(Direction::East, ew, edge, fill),
+        ]
+        .height(fill),
+        row![
+            grip(Direction::SouthWest, nesw, corner, corner),
+            grip(Direction::South, ns, fill, edge),
+            grip(Direction::SouthEast, nwse, corner, corner),
+        ]
+        .align_y(Alignment::End),
+    ]
+    .into()
 }

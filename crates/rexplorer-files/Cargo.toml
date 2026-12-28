@@ -7,11 +7,26 @@ repository.workspace = true
 license-file.workspace = true
 
 [dependencies]
+bzip2.workspace = true
+flate2.workspace = true
+liblzma.workspace = true
+sevenz-rust2.workspace = true
+syntect.workspace = true
+tar.workspace = true
+two-face.workspace = true
+unrar.workspace = true
+zip.workspace = true
+zstd.workspace = true
+dirs.workspace = true
+iced.workspace = true
+image.workspace = true
 mime_guess.workspace = true
 notify.workspace = true
 rexplorer-core.workspace = true
 rexplorer-ui.workspace = true
+roxmltree.workspace = true
 sysinfo.workspace = true
+tracing.workspace = true
 trash.workspace = true
 walkdir.workspace = true
 

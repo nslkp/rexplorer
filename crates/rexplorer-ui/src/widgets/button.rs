@@ -54,6 +54,7 @@ pub struct GlassButton<'a, Message> {
     padding: Padding,
     width: Length,
     height: Length,
+    radius: Option<f32>,
 }
 
 impl<'a, Message> GlassButton<'a, Message> {
@@ -72,7 +73,15 @@ impl<'a, Message> GlassButton<'a, Message> {
             padding: Padding::from([7.0, 16.0]),
             width: Length::Shrink,
             height: Length::Shrink,
+            radius: None,
         }
+    }
+
+    /// Overrides the corner radius from [`DesignTokens`].
+    #[must_use]
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = Some(radius);
+        self
     }
 
     /// Sets the message emitted on click. Leaving this unset renders the button disabled.
@@ -125,7 +134,7 @@ impl<'a, Message> GlassButton<'a, Message> {
         };
 
         let mut spec = GlassSurfaceSpec::convex(&self.tokens);
-        spec.corner_radius = self.tokens.radius.control();
+        spec.corner_radius = self.radius.unwrap_or(self.tokens.radius.control());
         spec.hover_t = hover;
         spec.press_t = press;
         spec.bevel_scale = 0.92;

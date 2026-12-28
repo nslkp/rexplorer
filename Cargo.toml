@@ -12,6 +12,12 @@ members = [
     "crates/rexplorer-setup",
     "crates/rexplorer-taskmgr",
 ]
+exclude = ["vendor"]
+
+# Transparent windows on PCs without Vulkan: with DirectX 12, or OpenGL through
+# `rexplorer_core::composition`. Only `src/window` differs from the original, where "Rexplorer" says so.
+[patch.crates-io]
+iced_wgpu = { path = "vendor/iced_wgpu" }
 
 [workspace.package]
 version = "0.1.0"
@@ -27,40 +33,61 @@ rexplorer-ui = { path = "crates/rexplorer-ui" }
 
 # Core / Windows / System
 windows = { version = "0.101", features = [
+    "ApplicationModel",
+    "Data_Pdf",
     "Foundation_Collections",
     "Foundation_Numerics",
     "Graphics_Effects",
+    "Storage_Streams",
     "System",
     "UI_Composition",
     "UI_Core",
+    "UI_Notifications",
+    "UI_Notifications_Management",
+    "Wdk_System_SystemInformation",
     "Wdk_System_SystemServices",
     "Wdk_System_Threading",
     "Win32_Devices_Display",
+    "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_DirectComposition",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
+    "Win32_Media_MediaFoundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_WiFi",
     "Win32_Networking_NetworkListManager",
     "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Storage_EnhancedStorage",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Console",
+    "Win32_System_DataExchange",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
+    "Win32_System_Ioctl",
     "Win32_System_LibraryLoader",
+    "Win32_System_JobObjects",
     "Win32_System_Kernel",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_System_Performance",
     "Win32_System_Power",
+    "Win32_System_ProcessStatus",
     "Win32_System_Registry",
     "Win32_System_Restore",
     "Win32_System_Services",
@@ -69,8 +96,10 @@ windows = { version = "0.101", features = [
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_System_Variant",
     "Win32_System_WinRT",
+    "Win32_System_WinRT_Storage",
     "Win32_System_WinRT_Graphics_Direct2D",
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",
@@ -103,9 +132,11 @@ anyhow = "1.0"
 thiserror = "2.0"
 
 # UI / Graphics
-iced = { version = "0.14", features = ["wgpu", "svg", "image", "tokio", "advanced"] }
+iced = { version = "0.14", features = ["wgpu", "svg", "image", "tokio", "advanced", "markdown"] }
+iced_wgpu = { version = "0.14", default-features = false }
 image = "0.25"
 resvg = "0.51"
+roxmltree = "0.21"
 
 # Async / Concurrency
 tokio = { version = "1.55", features = ["full"] }
@@ -113,9 +144,27 @@ crossbeam-channel = "0.5"
 
 # Filesystem / CLI
 walkdir = "3.1"
+memchr = "2.8"
 notify = "9.0"
 trash = "5.4"
 mime_guess = "2.0"
+
+# Archives
+bzip2 = "0.6"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+liblzma = { version = "0.4", default-features = false, features = ["static", "parallel"] }
+sevenz-rust2 = { version = "0.30", features = ["deflate", "brotli", "lz4", "zstd"] }
+tar = "0.4"
+unrar = "0.5"
+zip = "9.10"
+zstd = "0.14"
+
+# Colors of source code
+# The Rust regular expressions leave some languages out, such as PowerShell.
+syntect = { version = "5.3", default-features = false, features = ["default-onig"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-default-onig"] }
+
+# Command line
 clap = { version = "4.6", features = ["derive"] }
 
 [workspace.lints.rust]

@@ -5,15 +5,16 @@ use std::os::windows::ffi::OsStrExt;
 
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR,
+    ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND,
+    ERROR_SUCCESS, WIN32_ERROR,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, KEY_WRITE, REG_BINARY,
     REG_DWORD, REG_EXPAND_SZ, REG_MULTI_SZ, REG_OPTION_NON_VOLATILE, REG_QWORD, REG_SZ,
-    REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
-    RegSetValueExW,
+    REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegEnumKeyExW, RegEnumValueW,
+    RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
-use windows::core::PCWSTR;
+use windows::core::{PCWSTR, PWSTR};
 
 use crate::error::{CoreError, Result};
 
@@ -135,6 +136,69 @@ pub fn read_value(hive: Hive, subkey: &str, value_name: &str) -> Result<Option<R
     buffer.truncate(usize::try_from(actual_len).unwrap_or(buffer.len()));
 
     decode_registry_value(reg_type, &buffer).map(Some)
+}
+
+/// Lists the names of the values of a key, or nothing when the key does not exist.
+///
+/// # Errors
+/// Returns [`CoreError::Win32`] if reading fails for any other reason.
+pub fn value_names(hive: Hive, subkey: &str) -> Result<Vec<String>> {
+    names(hive, subkey, |key, index, name, length| {
+        // SAFETY: `names` passes an open key, and a buffer with its length.
+        unsafe { RegEnumValueW(key, index, Some(name), length, None, None, None, None) }
+    })
+}
+
+/// Lists the names of the keys right under a key, or nothing when the key does not exist.
+///
+/// # Errors
+/// Returns [`CoreError::Win32`] if reading fails for any other reason.
+pub fn subkey_names(hive: Hive, subkey: &str) -> Result<Vec<String>> {
+    names(hive, subkey, |key, index, name, length| {
+        // SAFETY: `names` passes an open key, and a buffer with its length.
+        unsafe { RegEnumKeyExW(key, index, Some(name), length, None, None, None, None) }
+    })
+}
+
+/// Every name that `read` gives, until it has no more.
+fn names(
+    hive: Hive,
+    subkey: &str,
+    read: impl Fn(HKEY, u32, PWSTR, *mut u32) -> WIN32_ERROR,
+) -> Result<Vec<String>> {
+    /// Longest name Windows allows, with its final NUL.
+    const LONGEST: usize = 16_384;
+    let subkey_wide = to_wide_null(subkey);
+    let mut raw_key = HKEY::default();
+    // SAFETY: `subkey_wide` is NUL-terminated UTF-16 and `raw_key` is a valid out-pointer.
+    let status = unsafe {
+        RegOpenKeyExW(
+            hive.to_hkey(),
+            PCWSTR(subkey_wide.as_ptr()),
+            None,
+            KEY_READ | KEY_WOW64_64KEY,
+            &raw mut raw_key,
+        )
+    };
+    if status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    check_status("RegOpenKeyExW", status)?;
+    let key = OwnedRegKey(raw_key);
+
+    let mut names = Vec::new();
+    let mut buffer = vec![0u16; LONGEST];
+    for index in 0.. {
+        let mut length = u32::try_from(LONGEST).unwrap_or_default();
+        let status = read(key.0, index, PWSTR(buffer.as_mut_ptr()), &raw mut length);
+        if status == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        check_status("RegEnum", status)?;
+        let length = usize::try_from(length).unwrap_or_default();
+        names.push(String::from_utf16_lossy(&buffer[..length]));
+    }
+    Ok(names)
 }
 
 /// Writes a typed registry value into the 64-bit registry view, creating intermediate keys if needed.

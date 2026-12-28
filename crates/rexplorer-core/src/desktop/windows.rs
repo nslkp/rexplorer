@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
+};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Threading::{
@@ -17,14 +19,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GUI_INMOVESIZE, GUITHREADINFO, GW_OWNER, GWL_EXSTYLE, GWL_STYLE,
-    GetForegroundWindow, GetGUIThreadInfo, GetWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostMessageW,
-    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WM_CLOSE,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetForegroundWindow, GetWindow,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, IsZoomed, PostMessageW, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+    SetForegroundWindow, ShowWindowAsync, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
 };
 use windows::core::{BOOL, PWSTR};
 
+use crate::desktop::surface::ScreenRect;
 use crate::desktop::{ComScope, surface, take_com_string};
 use crate::dwm::WindowHandle;
 use crate::error::{CoreError, Result};
@@ -91,15 +94,21 @@ impl WindowTracker {
     }
 }
 
-/// Whether the user is dragging or resizing a window right now.
+/// The active window and its place on the screen. Cheap enough to notice many times per second that
+/// something moved.
 #[must_use]
-pub fn is_moving_window() -> bool {
-    let mut info = GUITHREADINFO {
-        cbSize: u32::try_from(size_of::<GUITHREADINFO>()).unwrap_or_default(),
-        ..GUITHREADINFO::default()
+pub fn active_place() -> Option<(WindowHandle, ScreenRect)> {
+    let mut rect = RECT::default();
+    // SAFETY: read-only queries; `rect` is a valid out-pointer.
+    let window = unsafe {
+        let window = GetForegroundWindow();
+        GetWindowRect(window, &raw mut rect).ok()?;
+        window
     };
-    // SAFETY: `info` is a valid, sized out-pointer. Thread 0 stands for the active window's.
-    unsafe { GetGUIThreadInfo(0, &raw mut info) }.is_ok() && info.flags.contains(GUI_INMOVESIZE)
+    Some((
+        WindowHandle::from_raw(window.0 as isize)?,
+        ScreenRect::from_win32(rect),
+    ))
 }
 
 /// `true` when `window` fills the whole primary screen, like a game or a video, rather than being
@@ -119,6 +128,25 @@ pub fn is_fullscreen(window: WindowHandle) -> bool {
             && rect.right >= screen.width
             && rect.bottom >= screen.height
     }
+}
+
+/// Whether `window` shows itself over a part of `area`.
+#[must_use]
+pub fn reaches(window: WindowHandle, area: ScreenRect) -> bool {
+    let mut rect = RECT::default();
+    // The bounds of a window include invisible borders. This does not.
+    // SAFETY: Read-only queries; `rect` is a valid out-pointer of the given size.
+    let read = unsafe {
+        !IsIconic(window.as_hwnd()).as_bool()
+            && DwmGetWindowAttribute(
+                window.as_hwnd(),
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                (&raw mut rect).cast(),
+                u32::try_from(size_of::<RECT>()).unwrap_or_default(),
+            )
+            .is_ok()
+    };
+    read && ScreenRect::from_win32(rect).overlaps(area)
 }
 
 /// Brings `window` to the front, restoring it if it is minimized.
@@ -180,28 +208,50 @@ pub fn close(window: WindowHandle) {
     let _ = unsafe { PostMessageW(Some(window.as_hwnd()), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }
 
+/// Marks the keys sent by Rexplorer, that its own shortcuts must ignore.
+pub(super) const OWN_KEY: usize = 0x5245_5850;
+
+/// Lets go of a key on behalf of the user.
+pub(super) fn release(key: VIRTUAL_KEY) {
+    send_keys(&[(key, KEYEVENTF_KEYUP)]);
+}
+
 /// Windows only lets the process that received the last input change the active window. Sending an
 /// unassigned key makes this process that one. It also stops a lone Alt release from opening the
 /// menu bar of the active window.
 pub(super) fn allow_foreground_change() {
     const UNASSIGNED: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
-    let key = |flags| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: UNASSIGNED,
-                dwFlags: flags,
-                ..KEYBDINPUT::default()
+    send_keys(&[
+        (UNASSIGNED, KEYBD_EVENT_FLAGS::default()),
+        (UNASSIGNED, KEYEVENTF_KEYUP),
+    ]);
+}
+
+fn send_keys(keys: &[(VIRTUAL_KEY, KEYBD_EVENT_FLAGS)]) {
+    let inputs: Vec<_> = keys
+        .iter()
+        .map(|&(key, flags)| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: key,
+                    dwFlags: flags,
+                    dwExtraInfo: OWN_KEY,
+                    ..KEYBDINPUT::default()
+                },
             },
-        },
-    };
-    let inputs = [key(KEYBD_EVENT_FLAGS::default()), key(KEYEVENTF_KEYUP)];
+        })
+        .collect();
     let size = i32::try_from(size_of::<INPUT>()).unwrap_or_default();
-    // SAFETY: `inputs` holds two fully initialized keyboard events.
+    // SAFETY: `inputs` holds fully initialized keyboard events.
     unsafe { SendInput(&inputs, size) };
 }
 
-fn switchable_windows() -> Result<Vec<WindowHandle>> {
+/// Windows of the applications, most recently used first, without what is slower to find.
+///
+/// # Errors
+/// Returns [`CoreError::Win32`] if Windows cannot enumerate its windows.
+pub fn switchable_windows() -> Result<Vec<WindowHandle>> {
     unsafe extern "system" fn collect(hwnd: HWND, list: LPARAM) -> BOOL {
         // SAFETY: `list` points to the vector below for the duration of `EnumWindows`.
         let list = unsafe { &mut *(list.0 as *mut Vec<WindowHandle>) };

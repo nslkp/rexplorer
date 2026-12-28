@@ -78,9 +78,13 @@ impl Motion {
 pub struct Dock {
     motions: HashMap<IconSource, Motion>,
     width: Spring,
+    /// 0 in place, 1 out of the screen.
+    away: Spring,
     /// 0 at rest, 1 with the pointer over the dock.
     zoom: Spring,
     pointer: f32,
+    /// Icon that the user drags, and where.
+    held: Option<(IconSource, f32)>,
     now: Instant,
 }
 
@@ -89,8 +93,10 @@ impl Default for Dock {
         Self {
             motions: HashMap::new(),
             width: Spring::smooth(0.0),
+            away: Spring::smooth(0.0),
             zoom: Spring::smooth(0.0),
             pointer: 0.0,
+            held: None,
             now: Instant::now(),
         }
     }
@@ -145,6 +151,26 @@ impl Dock {
         }
     }
 
+    /// Slides out of the screen, or back.
+    pub fn hide(&mut self, hidden: bool) {
+        self.away.set_target(if hidden { 1.0 } else { 0.0 });
+    }
+
+    /// Whether it is out of the screen or leaving.
+    pub const fn is_hidden(&self) -> bool {
+        self.away.target > 0.5
+    }
+
+    /// How far it is on its way out: 0 in place, 1 out of the screen.
+    pub const fn away(&self) -> f32 {
+        self.away.value
+    }
+
+    /// Width without the pointer.
+    pub const fn resting_width(&self) -> f32 {
+        self.width.target
+    }
+
     pub fn point_at(&mut self, x: f32) {
         self.pointer = x;
         self.zoom.set_target(1.0);
@@ -161,8 +187,36 @@ impl Dock {
         }
     }
 
+    /// Has `icon` follow the pointer, its middle at `x`.
+    pub fn hold(&mut self, icon: &IconSource, x: f32) {
+        let half = self.width.target / 2.0 - PADDING - SLOT / 2.0;
+        self.held = Some((icon.clone(), x.clamp(-half.max(0.0), half.max(0.0))));
+    }
+
+    /// Lets it slide into its slot.
+    pub fn release(&mut self) {
+        self.held = None;
+    }
+
+    pub const fn held(&self) -> Option<&IconSource> {
+        match &self.held {
+            Some((icon, _)) => Some(icon),
+            None => None,
+        }
+    }
+
+    /// Slot under `x`, in the order of `total` entries.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Clamped to the slots.
+    pub fn slot_at(x: f32, total: usize, mirrored: bool) -> usize {
+        let last = total.saturating_sub(1);
+        let position = (x / SLOT + count(total) / 2.0).clamp(0.0, count(last)) as usize;
+        if mirrored { last - position } else { position }
+    }
+
     pub fn is_moving(&self) -> bool {
-        self.width.is_animating()
+        self.held.is_some()
+            || self.width.is_animating()
+            || self.away.is_animating()
             || self.zoom.is_animating()
             || self.motions.values().any(|motion| {
                 motion.launched.is_some()
@@ -175,12 +229,19 @@ impl Dock {
     pub fn tick(&mut self, now: Instant) {
         self.now = now;
         self.width.tick(now);
+        self.away.tick(now);
         self.zoom.tick(now);
         for motion in self.motions.values_mut() {
             motion.center.tick(now);
             motion.presence.tick(now);
             motion.mark.tick(now);
             motion.land(now);
+        }
+        if let Some((icon, x)) = &self.held
+            && let Some(motion) = self.motions.get_mut(icon)
+        {
+            motion.center.value = *x;
+            motion.center.velocity = 0.0;
         }
     }
 
@@ -252,6 +313,24 @@ fn pushed(x: f32, pointer: f32, slots: &[(f32, f32)]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hides_and_comes_back() {
+        let mut dock = Dock::default();
+        assert!(!dock.is_hidden() && !dock.is_moving());
+        dock.hide(true);
+        assert!(dock.is_hidden() && dock.is_moving());
+        dock.hide(false);
+        assert!(!dock.is_hidden());
+    }
+
+    #[test]
+    fn finds_the_slot_under_the_pointer() {
+        assert_eq!(Dock::slot_at(-60.0, 3, false), 0);
+        assert_eq!(Dock::slot_at(0.0, 3, false), 1);
+        assert_eq!(Dock::slot_at(900.0, 3, false), 2);
+        assert_eq!(Dock::slot_at(-900.0, 3, true), 2);
+    }
 
     #[test]
     fn magnification_pushes_neighbours_away_from_the_pointer() {

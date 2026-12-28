@@ -55,10 +55,12 @@ impl Default for GlassConfig {
 pub struct ShellConfig {
     /// Height of the top menu bar in logical pixels.
     pub top_bar_height: u32,
-    /// Automatically hide the bottom dock when windows overlap it.
-    pub dock_auto_hide: bool,
+    /// Hide the dock while a window reaches it, which leaves windows the whole height.
+    pub dock_hides: bool,
     /// Display seconds in the top bar clock.
     pub show_clock_seconds: bool,
+    /// Keep notifications without showing them as they arrive.
+    pub do_not_disturb: bool,
     /// Applications kept in the dock, by application ID. `None` until the user changes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dock_apps: Option<Vec<String>>,
@@ -68,9 +70,32 @@ impl Default for ShellConfig {
     fn default() -> Self {
         Self {
             top_bar_height: 32,
-            dock_auto_hide: false,
+            dock_hides: false,
             show_clock_seconds: false,
+            do_not_disturb: false,
             dock_apps: None,
+        }
+    }
+}
+
+/// File manager preferences.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FilesConfig {
+    /// Large icons instead of a list.
+    pub icon_view: bool,
+    /// Show hidden files.
+    pub show_hidden: bool,
+    /// Folders added to the sidebar by the user, in order.
+    pub pinned: Vec<PathBuf>,
+}
+
+impl Default for FilesConfig {
+    fn default() -> Self {
+        Self {
+            icon_view: true,
+            show_hidden: false,
+            pinned: Vec::new(),
         }
     }
 }
@@ -108,6 +133,8 @@ pub struct RexplorerConfig {
     pub context_menu: ContextMenuConfig,
     /// Desktop shell settings.
     pub shell: ShellConfig,
+    /// File manager settings.
+    pub files: FilesConfig,
     /// Logging verbosity settings.
     pub logging: LoggingConfig,
 }
@@ -164,6 +191,18 @@ pub fn save(config: &RexplorerConfig) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Changes some settings and leaves the others as they are on disk, where another Rexplorer program
+/// may have written them.
+///
+/// # Errors
+/// Returns an error if the file cannot be read or written.
+pub fn update(change: impl FnOnce(&mut RexplorerConfig)) -> Result<RexplorerConfig> {
+    let mut config = load()?;
+    change(&mut config);
+    save(&config)?;
+    Ok(config)
+}
+
 /// Saves configuration atomically to `path` using a sibling temporary file.
 ///
 /// # Errors
@@ -205,7 +244,7 @@ mod tests {
             theme: ThemeMode::Dark,
             ..Default::default()
         };
-        cfg.shell.dock_auto_hide = true;
+        cfg.shell.dock_hides = true;
         cfg.shell.top_bar_height = 28;
         cfg.glass.backdrop = BackdropType::Mica;
 

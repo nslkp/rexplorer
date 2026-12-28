@@ -1,6 +1,6 @@
 //! Rexplorer `NT AUTHORITY\SYSTEM` background service: loads our `user-mode` DLLs into `dwm.exe`,
 //! `LogonUI.exe` and `LockApp.exe` when the user asks for it, and gives them back to Windows at the first
-//! problem.
+//! problem. It also keeps the names of every file in memory for the search of the file manager.
 //!
 //! Started by Windows without arguments. An administrator can also talk to the running service:
 //! `rexplorer-svc status`, `enable dwm`, `disable logon`.
@@ -9,6 +9,7 @@ mod contract;
 mod guard;
 mod inject;
 mod manager;
+mod search;
 mod symbols;
 
 use std::path::PathBuf;
@@ -44,8 +45,10 @@ Usage: rexplorer-svc <COMMAND>
   status                     Shows what the service does
   enable <dwm|logon|lock>    Turns a restyled part on
   disable <dwm|logon|lock>   Gives it back to Windows
+  search                     Only runs the file search, without installing anything
 
-The service must be installed and running, and the terminal must be run as administrator.";
+The terminal must be run as administrator and, except for `search`, the service must be
+installed and running.";
 
 enum Command {
     Stop,
@@ -59,6 +62,15 @@ fn main() -> ExitCode {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     if arguments.is_empty() && run_as_service().is_ok() {
         return ExitCode::SUCCESS;
+    }
+    if arguments == ["search"] {
+        return match search::run_alone() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("{err}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let Some(request) = parse(&arguments) else {
         eprintln!("{USAGE}");
@@ -141,6 +153,12 @@ unsafe extern "system" fn service_main(_count: u32, _arguments: *mut PWSTR) {
     let code = match prepare() {
         Ok(mut manager) => {
             thread::spawn(move || answer_requests(&sender));
+            thread::spawn(|| {
+                // The rest of the service works without it, and so does the file manager.
+                if let Err(err) = search::serve() {
+                    tracing::error!(%err, "The search cannot receive requests");
+                }
+            });
             report(handle, SERVICE_RUNNING, 0);
             loop {
                 match commands.recv_timeout(TICK) {

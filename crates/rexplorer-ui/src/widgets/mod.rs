@@ -12,9 +12,14 @@ pub mod misc;
 pub mod nav;
 pub mod panel;
 pub mod progress;
+pub mod scene;
+pub mod screen_map;
 pub mod segmented;
+pub mod shift;
 pub mod slider;
+pub mod spinner;
 pub mod toggle;
+pub mod waveform;
 pub mod window_controls;
 
 use iced::advanced::svg::Renderer as SvgRenderer;
@@ -27,15 +32,20 @@ use crate::tokens::Typography;
 
 pub use button::{ButtonVariant, GlassButton, button};
 pub use context_menu::{GlassContextMenu, context_menu, context_menu_size};
-pub use input::{GlassInput, SEARCH_INPUT_ID, search_input, text_input};
+pub use input::{GlassInput, SEARCH_INPUT_ID, inline_input, search_input, text_input};
 pub use misc::{BadgeTone, badge, separator, separator_vertical};
 pub use nav::nav_item;
 pub use panel::{GlassPanel, glass_elevated, glass_panel, glass_recessed, window_surface};
 pub use progress::{GlassProgressBar, progress_bar};
+pub use scene::{Scene, SceneLayer, Shape, scene};
+pub use screen_map::{MapScreen, ScreenMap, screen_map};
 pub use segmented::{GlassSegmented, segmented};
+pub use shift::{Shift, shift};
 pub use slider::{GlassSlider, slider};
+pub use spinner::{Spinner, spinner};
 pub use toggle::{GlassToggle, toggler};
-pub use window_controls::window_controls;
+pub use waveform::waveform;
+pub use window_controls::{resize_frame, window_controls};
 
 /// Scales `bounds` uniformly around its center by `factor`.
 #[must_use]
@@ -180,4 +190,31 @@ pub fn text_width(content: &str, size_px: f32) -> f32 {
     })
     .min_bounds()
     .width
+}
+
+/// Shortens `content` in its middle, which keeps the extension of a file readable.
+#[allow(clippy::cast_precision_loss)] // Lengths of names.
+#[must_use]
+pub fn fit(content: &str, size: f32, width: f32) -> String {
+    let chars: Vec<char> = content.chars().collect();
+    // Nearly every name is short enough not to be measured.
+    if chars.len() as f32 * size * 1.1 <= width || text_width(content, size) <= width {
+        return content.to_owned();
+    }
+    let shortened = |kept: usize| {
+        let tail = kept / 3;
+        let head: String = chars[..kept - tail].iter().collect();
+        let tail: String = chars[chars.len() - tail..].iter().collect();
+        format!("{}…{tail}", head.trim_end())
+    };
+    let (mut fits, mut too_long) = (0, chars.len());
+    while fits + 1 < too_long {
+        let middle = usize::midpoint(fits, too_long);
+        if text_width(&shortened(middle), size) <= width {
+            fits = middle;
+        } else {
+            too_long = middle;
+        }
+    }
+    shortened(fits)
 }

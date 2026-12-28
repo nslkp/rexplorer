@@ -20,12 +20,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, w};
 
-use crate::desktop::surface::ScreenRect;
+use crate::desktop::surface::{self, ScreenRect};
 use crate::dwm::WindowHandle;
 use crate::error::{CoreError, Result};
 
 /// Pictures are kept at half size: they only ever show through frosted glass.
-const REDUCTION: i32 = 2;
+pub(super) const REDUCTION: i32 = 2;
+
+/// How many pictures may still show the former place after a move.
+const LATE_PICTURES: usize = 4;
 
 /// Part of the screen, at reduced size.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,7 +42,8 @@ pub struct ScreenImage {
 }
 
 impl ScreenImage {
-    /// Cuts out the part covering `rect`, or `None` when they do not overlap.
+    /// Cuts out the part covering `rect`, or `None` when they do not overlap. Past the edges, the
+    /// picture goes on with its last pixels, so that the cut always keeps the shape of `rect`.
     #[must_use]
     pub fn crop(&self, rect: ScreenRect) -> Option<Self> {
         if rect == self.area {
@@ -49,22 +53,27 @@ impl ScreenImage {
             i32::try_from(self.width).ok()?,
             i32::try_from(self.height).ok()?,
         );
-        let x0 = ((rect.x - self.area.x) / REDUCTION).clamp(0, width);
-        let y0 = ((rect.y - self.area.y) / REDUCTION).clamp(0, height);
-        let x1 = ((rect.x + rect.width - self.area.x) / REDUCTION).clamp(0, width);
-        let y1 = ((rect.y + rect.height - self.area.y) / REDUCTION).clamp(0, height);
-        if x1 <= x0 || y1 <= y0 {
+        let x0 = (rect.x - self.area.x) / REDUCTION;
+        let y0 = (rect.y - self.area.y) / REDUCTION;
+        let x1 = (rect.x + rect.width - self.area.x) / REDUCTION;
+        let y1 = (rect.y + rect.height - self.area.y) / REDUCTION;
+        let (left, right) = (x0.clamp(0, width), x1.clamp(0, width));
+        if right <= left || y1.min(height) <= y0.max(0) {
             return None;
         }
         let index = |value: i32| usize::try_from(value).unwrap_or_default();
         let mut rgba = Vec::with_capacity(index(x1 - x0) * index(y1 - y0) * 4);
-        for line in self
-            .rgba
-            .chunks_exact(index(width) * 4)
-            .take(index(y1))
-            .skip(index(y0))
-        {
-            rgba.extend_from_slice(&line[index(x0) * 4..index(x1) * 4]);
+        for row in y0..y1 {
+            let start = index(row.clamp(0, height - 1)) * index(width) * 4;
+            let line = &self.rgba[start..start + index(width) * 4];
+            let part = &line[index(left) * 4..index(right) * 4];
+            for _ in x0..left {
+                rgba.extend_from_slice(&part[..4]);
+            }
+            rgba.extend_from_slice(part);
+            for _ in right..x1 {
+                rgba.extend_from_slice(&part[part.len() - 4..]);
+            }
         }
         Some(Self {
             area: rect,
@@ -72,6 +81,58 @@ impl ScreenImage {
             height: u32::try_from(y1 - y0).ok()?,
             rgba: rgba.into(),
         })
+    }
+
+    /// Whether nothing shows at all. Windows gives such pictures by mistake at times.
+    #[must_use]
+    pub fn is_black(&self) -> bool {
+        self.rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[..3] == [0, 0, 0])
+    }
+
+    /// The same picture blurred, on far fewer pixels: details smaller than `block` of them are gone.
+    #[must_use]
+    pub fn softened(&self, block: usize) -> Self {
+        let step = block.max(1);
+        let size = |value: u32| usize::try_from(value).unwrap_or_default();
+        let (width, height) = (size(self.width), size(self.height));
+        let (columns, rows) = (width.div_ceil(step), height.div_ceil(step));
+        let mut blocks = vec![[0_u32; 4]; columns * rows];
+        for (y, line) in self.rgba.chunks_exact(width.max(1) * 4).enumerate() {
+            for (x, pixel) in line.as_chunks::<4>().0.iter().enumerate() {
+                let block = &mut blocks[y / step * columns + x / step];
+                for channel in 0..3 {
+                    block[channel] += u32::from(pixel[channel]);
+                }
+                block[3] += 1;
+            }
+        }
+        // Each block then melts into its neighbors.
+        let mut rgba = Vec::with_capacity(blocks.len() * 4);
+        for row in 0..rows {
+            for column in 0..columns {
+                let mut sum = [0_u32; 4];
+                for y in row.saturating_sub(1)..(row + 2).min(rows) {
+                    for x in column.saturating_sub(1)..(column + 2).min(columns) {
+                        for (total, value) in sum.iter_mut().zip(blocks[y * columns + x]) {
+                            *total += value;
+                        }
+                    }
+                }
+                let mean =
+                    |channel: usize| u8::try_from(sum[channel] / sum[3].max(1)).unwrap_or(u8::MAX);
+                rgba.extend_from_slice(&[mean(0), mean(1), mean(2), 255]);
+            }
+        }
+        Self {
+            area: self.area,
+            width: u32::try_from(columns).unwrap_or_default(),
+            height: u32::try_from(rows).unwrap_or_default(),
+            rgba: rgba.into(),
+        }
     }
 }
 
@@ -84,25 +145,75 @@ thread_local! {
     static RECEIVED: RefCell<Option<RawPicture>> = const { RefCell::new(None) };
 }
 
-/// Sees through chosen windows. Stays on the thread that created it.
+/// Sees through chosen windows. Stays on the thread that created it: Windows gives pictures to one
+/// thread only.
 #[derive(Debug)]
 pub struct Mirror {
-    host: HWND,
-    lens: HWND,
-    size: (i32, i32),
+    /// One for the bar and one for the dock, that stay on their places. A popup borrows one: Windows
+    /// takes some 70 MB for each when it opens.
+    lenses: [Lens; 2],
     hidden: Vec<HWND>,
+    uses: u64,
+}
+
+#[derive(Debug)]
+struct Lens {
+    host: HWND,
+    glass: HWND,
+    area: ScreenRect,
+    /// Other windows are left out than in its last picture.
+    is_outdated: bool,
+    last: Vec<u8>,
+    used: u64,
 }
 
 impl Mirror {
     /// Prepares pictures of the screen without the `hidden` windows.
     ///
     /// # Errors
-    /// Returns [`CoreError::Win32`] when Windows refuses the lens.
+    /// Returns [`CoreError::Win32`] when Windows refuses the lenses.
     pub fn new(hidden: &[WindowHandle]) -> Result<Self> {
         // SAFETY: Balanced by `MagUninitialize` on drop, or right below on failure.
         unsafe { MagInitialize() }
             .ok()
             .map_err(|err| CoreError::from_windows("MagInitialize", &err))?;
+        let lenses = Lens::new().and_then(|first| Ok([first, Lens::new()?]));
+        let lenses = lenses.inspect_err(|_| {
+            // SAFETY: Balances the call above.
+            let _ = unsafe { MagUninitialize() };
+        })?;
+        let mut mirror = Self {
+            lenses,
+            hidden: Vec::new(),
+            uses: 0,
+        };
+        mirror.hide(hidden);
+        Ok(mirror)
+    }
+
+    /// Replaces the windows left out of the pictures.
+    pub fn hide(&mut self, windows: &[WindowHandle]) {
+        self.hidden = windows.iter().map(|window| window.as_hwnd()).collect();
+        for lens in &mut self.lenses {
+            lens.is_outdated = true;
+        }
+    }
+
+    /// What `area` of the screen shows right now. Waits for the screen: up to one frame or two.
+    pub fn look(&mut self, area: ScreenRect) -> Option<ScreenImage> {
+        self.uses += 1;
+        // Otherwise the one that was left alone for the longest time.
+        let lens = self
+            .lenses
+            .iter_mut()
+            .max_by_key(|lens| (lens.area == area, u64::MAX - lens.used))?;
+        lens.used = self.uses;
+        lens.look(area, &mut self.hidden)
+    }
+}
+
+impl Lens {
+    fn new() -> Result<Self> {
         // SAFETY: System classes, no pointer kept. The host is never shown.
         let host = unsafe {
             CreateWindowExW(
@@ -120,19 +231,17 @@ impl Mirror {
                 None,
             )
         }
-        .map_err(|err| {
-            // SAFETY: Balances the call above.
-            let _ = unsafe { MagUninitialize() };
-            CoreError::from_windows("CreateWindowEx(glass host)", &err)
-        })?;
-        let mut mirror = Self {
+        .map_err(|err| CoreError::from_windows("CreateWindowEx(glass host)", &err))?;
+        let mut lens = Self {
             host,
-            lens: HWND::default(),
-            size: (1, 1),
-            hidden: Vec::new(),
+            glass: HWND::default(),
+            area: ScreenRect::default(),
+            is_outdated: false,
+            last: Vec::new(),
+            used: 0,
         };
         // SAFETY: Child of the window above, destroyed with it.
-        mirror.lens = unsafe {
+        lens.glass = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 WC_MAGNIFIER,
@@ -150,41 +259,18 @@ impl Mirror {
         }
         .map_err(|err| CoreError::from_windows("CreateWindowEx(lens)", &err))?;
         // SAFETY: `receive` is a static function of the expected signature.
-        unsafe { MagSetImageScalingCallback(mirror.lens, Some(receive)) }
+        unsafe { MagSetImageScalingCallback(lens.glass, Some(receive)) }
             .ok()
             .map_err(|err| CoreError::from_windows("MagSetImageScalingCallback", &err))?;
-        mirror.hide(hidden);
-        mirror.apply_hidden()?;
-        Ok(mirror)
+        Ok(lens)
     }
 
-    /// Replaces the windows left out of the pictures.
-    pub fn hide(&mut self, windows: &[WindowHandle]) {
-        self.hidden = windows.iter().map(|window| window.as_hwnd()).collect();
-    }
-
-    /// Windows forgets the windows that were not on screen when it got the list, so it needs the
-    /// list again before each picture. This takes a few microseconds.
-    fn apply_hidden(&mut self) -> Result<()> {
-        // SAFETY: The pointer and the count describe the same list, copied by the call.
-        unsafe {
-            MagSetWindowFilterList(
-                self.lens,
-                MW_FILTERMODE_EXCLUDE,
-                i32::try_from(self.hidden.len()).unwrap_or_default(),
-                self.hidden.as_mut_ptr(),
-            )
-        }
-        .ok()
-        .map_err(|err| CoreError::from_windows("MagSetWindowFilterList", &err))
-    }
-
-    /// What `area` of the screen shows right now. Waits for the screen: up to one frame or two.
-    pub fn look(&mut self, area: ScreenRect) -> Option<ScreenImage> {
+    fn look(&mut self, area: ScreenRect, hidden: &mut [HWND]) -> Option<ScreenImage> {
         answer_messages();
-        if self.size != (area.width, area.height) {
+        let has_moved = self.area != area;
+        if (self.area.width, self.area.height) != (area.width, area.height) {
             // The lens magnifies unless it is as large as its source.
-            for window in [self.host, self.lens] {
+            for window in [self.host, self.glass] {
                 // SAFETY: Resizes windows owned by this thread.
                 unsafe {
                     SetWindowPos(
@@ -199,33 +285,69 @@ impl Mirror {
                 }
                 .ok()?;
             }
-            self.size = (area.width, area.height);
         }
-        // Better no picture than the panel inside its own glass.
-        self.apply_hidden().ok()?;
-        RECEIVED.take();
+        self.area = area;
+        let mut picture = self.take_picture(hidden)?;
+        // Right after a change, Windows may still give the former picture.
+        let late = match (has_moved, std::mem::take(&mut self.is_outdated)) {
+            (true, _) => LATE_PICTURES,
+            (false, true) => 1,
+            (false, false) => 0,
+        };
+        for _ in 0..late {
+            surface::wait_for_frame();
+            answer_messages();
+            picture = self.take_picture(hidden)?;
+            if picture.3 != self.last {
+                break;
+            }
+        }
+        let (width, height, stride, pixels) = picture;
+        let image = reduce(area, width, height, stride, &pixels);
+        self.last = pixels;
+        image
+    }
+
+    fn take_picture(&self, hidden: &mut [HWND]) -> Option<RawPicture> {
+        let area = self.area;
         let source = RECT {
             left: area.x,
             top: area.y,
             right: area.x + area.width,
             bottom: area.y + area.height,
         };
-        // SAFETY: Calls `receive` on this thread before returning.
-        if !unsafe { MagSetWindowSource(self.lens, source) }.as_bool() {
-            return None;
+        RECEIVED.take();
+        // Windows forgets the windows that were not on screen when it got the list, so it needs the
+        // list again before each picture. This takes a few microseconds.
+        // SAFETY: The pointer and the count describe the same list, copied by the call. The second
+        // call runs `receive` on this thread before returning.
+        unsafe {
+            // Better no picture than the panel inside its own glass.
+            MagSetWindowFilterList(
+                self.glass,
+                MW_FILTERMODE_EXCLUDE,
+                i32::try_from(hidden.len()).unwrap_or_default(),
+                hidden.as_mut_ptr(),
+            )
+            .ok()
+            .ok()?;
+            MagSetWindowSource(self.glass, source).ok().ok()?;
         }
-        let (width, height, stride, pixels) = RECEIVED.take()?;
-        reduce(area, width, height, stride, &pixels)
+        RECEIVED.take()
+    }
+}
+
+impl Drop for Lens {
+    fn drop(&mut self) {
+        // SAFETY: Window owned by this value, on the same thread.
+        let _ = unsafe { DestroyWindow(self.host) };
     }
 }
 
 impl Drop for Mirror {
     fn drop(&mut self) {
-        // SAFETY: Window and initialization owned by this value, on the same thread.
-        unsafe {
-            let _ = DestroyWindow(self.host);
-            let _ = MagUninitialize();
-        }
+        // SAFETY: Initialized by `new`, on the same thread.
+        let _ = unsafe { MagUninitialize() };
     }
 }
 
@@ -269,7 +391,7 @@ unsafe extern "system" fn receive(
 }
 
 /// Averages blocks of 2 by 2 pixels, and turns BGRX into opaque RGBA.
-fn reduce(
+pub(super) fn reduce(
     area: ScreenRect,
     width: usize,
     height: usize,
@@ -324,5 +446,26 @@ mod tests {
             ..area
         };
         assert_eq!(*image.crop(right).unwrap().rgba, [80, 0, 0, 255]);
+
+        // Half out of the screen: the red goes on.
+        let outside = ScreenRect {
+            width: 4,
+            height: 4,
+            ..right
+        };
+        let cut = image.crop(outside).unwrap();
+        assert_eq!((cut.width, cut.height), (2, 2));
+        assert_eq!(*cut.rgba, [80, 0, 0, 255].repeat(4));
+        assert!(image.crop(ScreenRect { x: 900, ..area }).is_none());
+
+        assert!(!image.is_black());
+        assert!(
+            reduce(area, 4, 2, 16, &[0; 32]).is_some_and(|image| image.is_black()),
+            "opaque black"
+        );
+
+        let soft = image.softened(16);
+        assert_eq!((soft.width, soft.height), (1, 1));
+        assert_eq!(*soft.rgba, [40, 0, 75, 255]);
     }
 }

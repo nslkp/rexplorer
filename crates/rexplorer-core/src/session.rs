@@ -8,6 +8,7 @@ use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AllocConsole, Attac
 use windows::Win32::System::Power::SetSuspendState;
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::UI::Shell::{IShellDispatch, Shell};
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
 
 use crate::backup::{RUN_ONCE_SUBKEY, RUN_ONCE_WELCOME_VALUE};
 use crate::error::{CoreError, Result};
@@ -44,6 +45,13 @@ pub fn restart_windows() -> Result<()> {
     } else {
         Err(CoreError::InvalidArgument("Windows refused to restart"))
     }
+}
+
+/// Whether the user is signing out, or Windows stopping: programs end by themselves then.
+#[must_use]
+pub fn is_ending() -> bool {
+    // SAFETY: only reads a number.
+    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
 }
 
 /// Locks the session, as Win+L does.

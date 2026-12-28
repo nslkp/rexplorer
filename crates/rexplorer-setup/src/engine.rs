@@ -7,7 +7,9 @@ use iced::futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use rexplorer_core::context_menu::ContextMenuMode;
 use rexplorer_core::i18n::{Language, SetupStrings};
 use rexplorer_core::ipc::Target;
-use rexplorer_core::{admin, backup, config, debloat, ipc, paths, restore, service, session};
+use rexplorer_core::{
+    CoreError, admin, backup, config, debloat, ipc, paths, service, session, takeover,
+};
 
 use crate::plan::{Component, Selection, Step};
 
@@ -82,11 +84,15 @@ fn execute(
                 .map_err(Into::into)
                 .and_then(|exe| match exe.parent() {
                     Some(source) => service::deploy_files(source, &bin, &selection.files()),
-                    None => Err(rexplorer_core::CoreError::MissingDirectory("setup")),
+                    None => Err(CoreError::MissingDirectory("setup")),
                 })
         }
-        Step::Debloat => debloat::apply(),
-        Step::ContextMenu => set_menu_mode(ContextMenuMode::Rexplorer),
+        // What Windows protects stays as it is, and is only written to the log.
+        Step::Debloat => debloat::apply().map(drop),
+        Step::ContextMenu => {
+            config::update(|settings| settings.context_menu.mode = ContextMenuMode::Rexplorer)
+                .map(drop)
+        }
         Step::TaskManager => {
             service::set_taskmgr_ifeo_debugger(&bin.join(service::TASKMGR_EXE_NAME))
         }
@@ -105,42 +111,16 @@ fn execute(
             .filter(|(component, _)| selection.contains(*component))
             .try_for_each(|(_, target)| ipc::enable(target))
         }),
-        // Written with the shell itself and its automatic return to `explorer.exe`.
-        Step::Shell => return Err(text.not_ready.replace("{}", text.shell.title)),
+        // For this account only: `explorer.exe` stays the desktop of the PC, to come back to.
+        Step::Shell => takeover::register(&bin.join(service::SHELL_EXE_NAME)),
         Step::Welcome => session::schedule_welcome(&bin.join(service::SETUP_EXE_NAME)),
     }
-    .map_err(|err| err.to_string())
-}
-
-fn set_menu_mode(mode: ContextMenuMode) -> rexplorer_core::Result<()> {
-    let mut settings = config::load()?;
-    if settings.context_menu.mode != mode {
-        settings.context_menu.mode = mode;
-        config::save(&settings)?;
-    }
-    Ok(())
-}
-
-/// Puts Windows back as it was before the installation.
-///
-/// Returns the report of what was done; its `failures` list what Windows refused.
-pub fn roll_back(text: &SetupStrings) -> rexplorer_core::Result<restore::RestoreReport> {
-    let mut report = restore::restore_default_windows(None)?;
-    // Without a configuration file the menu was never enabled.
-    if config::default_path().is_ok_and(|path| path.exists())
-        && let Err(err) = set_menu_mode(ContextMenuMode::ClassicWindows)
-    {
-        report
-            .failures
-            .push(format!("{}: {err}", text.context_menu.title));
-    }
-    // Keep the baseline while something is left to restore, so the rollback can be run again.
-    if report.failures.is_empty()
-        && let Err(err) = backup::archive_baseline()
-    {
-        report.failures.push(format!("{}: {err}", text.step_backup));
-    }
-    Ok(report)
+    .map_err(|err| match err {
+        CoreError::RestoreDisabled => text
+            .restore_disabled
+            .replace("{}", text.restore_point.title),
+        err => err.to_string(),
+    })
 }
 
 #[cfg(test)]

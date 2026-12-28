@@ -8,9 +8,11 @@ license-file.workspace = true
 
 [dependencies]
 iced.workspace = true
+iced_wgpu.workspace = true
 image.workspace = true
 resvg.workspace = true
 rexplorer-core.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true

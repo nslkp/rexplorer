@@ -287,6 +287,12 @@ pub fn backdrop_wallpaper<'a, Message: 'static>(tokens: &DesignTokens) -> Elemen
     })
 }
 
+/// Bare *liquid glass* surface filling the room it is given.
+#[must_use]
+pub fn glass_surface<'a, Message: 'static>(spec: GlassSurfaceSpec) -> Element<'a, Message> {
+    Element::new(BackdropWidget { spec })
+}
+
 struct BackdropWidget {
     spec: GlassSurfaceSpec,
 }
@@ -660,8 +666,14 @@ impl Primitive for GlassSurfacePrimitive {
             .spec
             .backdrop
             .as_ref()
-            .and_then(|tex| pipeline.uploaded(tex.id))
-            .map_or(0.0, |backdrop| backdrop.aspect);
+            .and_then(|tex| Some((tex, pipeline.uploaded(tex.id)?)))
+            .map_or(0.0, |(tex, uploaded)| {
+                if tex.is_live {
+                    vp_w / vp_h.max(1.0)
+                } else {
+                    uploaded.aspect
+                }
+            });
 
         let s = &self.spec;
         let floats: [f32; 32] = [

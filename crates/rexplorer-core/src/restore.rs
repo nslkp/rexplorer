@@ -4,10 +4,13 @@ use std::path::Path;
 
 use crate::admin;
 use crate::backup::{
-    DEFAULT_WINDOWS_SHELL, RUN_ONCE_SUBKEY, RUN_ONCE_WELCOME_VALUE, RegistryBackupEntry,
+    self, DEFAULT_WINDOWS_SHELL, RUN_ONCE_SUBKEY, RUN_ONCE_WELCOME_VALUE, RegistryBackupEntry,
     SystemBackup, WINLOGON_SHELL_VALUE, WINLOGON_SUBKEY, default_backup_path, load_backup,
 };
+use crate::config;
+use crate::context_menu::ContextMenuMode;
 use crate::error::{CoreError, Result};
+use crate::i18n::SetupStrings;
 use crate::paths;
 use crate::registry::{self, Hive, RegistryValue};
 use crate::service;
@@ -107,6 +110,32 @@ pub fn restore_default_windows(backup_path: Option<&Path>) -> Result<RestoreRepo
     }
 }
 
+/// Puts Windows back as it was before the installation, down to the menus of Rexplorer, and retires
+/// the backup once nothing is left to restore.
+///
+/// # Errors
+/// Returns [`CoreError::ElevationRequired`] if not elevated.
+pub fn undo_installation(text: &SetupStrings) -> Result<RestoreReport> {
+    let mut report = restore_default_windows(None)?;
+    // Without a configuration file the menu was never enabled.
+    if config::default_path().is_ok_and(|path| path.exists())
+        && let Err(err) = config::update(|settings| {
+            settings.context_menu.mode = ContextMenuMode::ClassicWindows;
+        })
+    {
+        report
+            .failures
+            .push(format!("{}: {err}", text.context_menu.title));
+    }
+    // Keep the baseline while something is left to restore, so the rollback can be run again.
+    if report.failures.is_empty()
+        && let Err(err) = backup::archive_baseline()
+    {
+        report.failures.push(format!("{}: {err}", text.step_backup));
+    }
+    Ok(report)
+}
+
 /// Lists what [`restore_default_windows`] would change, without changing anything or requiring
 /// elevation.
 ///
@@ -171,6 +200,12 @@ fn default_entries() -> Vec<RegistryBackupEntry> {
             previous_value: Some(RegistryValue::Sz(DEFAULT_WINDOWS_SHELL.to_owned())),
         },
         RegistryBackupEntry {
+            hive: Hive::Hkcu,
+            subkey: WINLOGON_SUBKEY.to_owned(),
+            value_name: WINLOGON_SHELL_VALUE.to_owned(),
+            previous_value: None,
+        },
+        RegistryBackupEntry {
             hive: Hive::Hklm,
             subkey: service::TASKMGR_IFEO_SUBKEY.to_owned(),
             value_name: service::IFEO_DEBUGGER_VALUE.to_owned(),
@@ -208,15 +243,18 @@ fn ordered_entries(backup: Option<&SystemBackup>) -> Vec<RegistryBackupEntry> {
         }
     }
     entries.sort_by_key(|entry| {
+        // The choice of the PC, then the one of the user, which wins over it.
         if is_shell(entry) {
             0
+        } else if entry.subkey.eq_ignore_ascii_case(WINLOGON_SUBKEY) {
+            1
         } else if entry
             .subkey
             .eq_ignore_ascii_case(service::TASKMGR_IFEO_SUBKEY)
         {
-            1
-        } else {
             2
+        } else {
+            3
         }
     });
     entries
@@ -252,6 +290,10 @@ fn roll_back(backup: Option<&SystemBackup>) -> RestoreReport {
                 failures.push(format!("{}: {err}", describe(&entry)));
             }
         }
+    }
+
+    if let Err(err) = crate::desktop::engine::give_back() {
+        failures.push(format!("Task bar and notifications: {err}"));
     }
 
     // Stop the service before removing the files it holds open.
@@ -366,9 +408,10 @@ mod tests {
         }];
         entries.extend(default_entries().into_iter().rev());
         let ordered = ordered_entries(Some(&snapshot(entries, "explorer.exe")));
-        assert_eq!(ordered.len(), 4);
+        assert_eq!(ordered.len(), 5);
         assert!(is_shell(&ordered[0]));
-        assert_eq!(ordered[1].subkey, service::TASKMGR_IFEO_SUBKEY);
+        assert_eq!(ordered[1].hive, Hive::Hkcu);
+        assert_eq!(ordered[2].subkey, service::TASKMGR_IFEO_SUBKEY);
     }
 
     #[test]

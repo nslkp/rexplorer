@@ -1,4 +1,5 @@
-//! Global shortcuts: Alt+Tab for the window switcher and Alt+Space for the quick search.
+//! Global shortcuts: Alt+Tab for the window switcher, Alt+Space for the quick search, and those of
+//! the Windows key that would open parts of `explorer.exe`.
 //!
 //! Uses a low-level keyboard hook, which Windows removes by itself when the process ends: the
 //! original shortcuts then come back.
@@ -8,19 +9,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LMENU, VK_MENU, VK_RMENU, VK_SHIFT,
-    VK_SPACE, VK_TAB,
+    GetAsyncKeyState, VIRTUAL_KEY, VK_A, VK_CONTROL, VK_E, VK_ESCAPE, VK_I, VK_LMENU, VK_LWIN,
+    VK_MENU, VK_N, VK_Q, VK_RMENU, VK_RWIN, VK_S, VK_SHIFT, VK_SPACE, VK_TAB,
 };
+use windows::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN,
     LLKHF_UP, MSG, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
-    WM_QUIT,
+    WM_APP, WM_QUIT,
 };
 
-use crate::desktop::windows::allow_foreground_change;
+use crate::desktop::windows::{OWN_KEY, allow_foreground_change, release};
 use crate::error::{CoreError, Result};
 
 /// Global shortcut pressed by the user.
@@ -36,6 +38,16 @@ pub enum Shortcut {
     CancelSwitch,
     /// Alt+Space.
     Search,
+    /// The Windows key alone.
+    Apps,
+    /// Windows+E.
+    Files,
+    /// Windows+I.
+    Settings,
+    /// Windows+A.
+    Control,
+    /// Windows+N.
+    Notices,
 }
 
 /// Shortcuts to take over from Windows.
@@ -43,6 +55,8 @@ pub enum Shortcut {
 pub struct ShortcutSet {
     pub switcher: bool,
     pub search: bool,
+    /// The Windows key alone, and with E, I, A, N, S or Q.
+    pub windows_key: bool,
 }
 
 struct Hook {
@@ -55,6 +69,16 @@ static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
 static SWITCHING: AtomicBool = AtomicBool::new(false);
 /// Space is held after Alt+Space, so key repeats are not new presses.
 static SEARCH_HELD: AtomicBool = AtomicBool::new(false);
+
+/// Asks the thread of the hook to press another key, now that the Windows key is down.
+const MASK_WINDOWS_KEY: u32 = WM_APP + 1;
+
+/// The Windows key went down and its release was not seen.
+static WINDOWS_HELD: AtomicBool = AtomicBool::new(false);
+/// Nothing else was pressed since the Windows key went down.
+static WINDOWS_ALONE: AtomicBool = AtomicBool::new(false);
+/// The menu of Windows must not open when the Windows key goes up.
+static WINDOWS_TAKEN: AtomicBool = AtomicBool::new(false);
 
 /// Shortcuts taken over from Windows. Dropping it gives them back.
 #[derive(Debug)]
@@ -79,6 +103,7 @@ impl ShortcutListener {
             }
             *hook = Some(Hook { shortcuts, sender });
         }
+        stop_raw_input();
         let (ready, started) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("rexplorer-shortcuts".to_owned())
@@ -114,6 +139,23 @@ impl Drop for ShortcutListener {
     }
 }
 
+/// Stops the direct reading of the keyboard that the windowing layer asks for and nothing uses.
+/// While a window of ours is active, Windows would not call the hook of the same process.
+fn stop_raw_input() {
+    // Generic desktop page, keyboard.
+    let keyboard = RAWINPUTDEVICE {
+        usUsagePage: 1,
+        usUsage: 6,
+        dwFlags: RIDEV_REMOVE,
+        hwndTarget: HWND::default(),
+    };
+    let size = u32::try_from(size_of::<RAWINPUTDEVICE>()).unwrap_or_default();
+    // SAFETY: one valid structure of the announced size, copied by the call.
+    if let Err(err) = unsafe { RegisterRawInputDevices(&[keyboard], size) } {
+        tracing::debug!(%err, "The keyboard was not read directly");
+    }
+}
+
 fn clear_hook() {
     if let Ok(mut hook) = HOOK.lock() {
         *hook = None;
@@ -135,6 +177,9 @@ fn run_hook(ready: &mpsc::Sender<Result<u32>>) {
         let _ = ready.send(Ok(GetCurrentThreadId()));
         let mut message = MSG::default();
         while GetMessageW(&raw mut message, None, 0, 0).0 > 0 {
+            if message.message == MASK_WINDOWS_KEY {
+                allow_foreground_change();
+            }
             DispatchMessageW(&raw const message);
         }
         let _ = UnhookWindowsHookEx(hook);
@@ -148,7 +193,8 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
         let pressed = !key.flags.contains(LLKHF_UP);
         let alt = key.flags.contains(LLKHF_ALTDOWN);
         let code = u16::try_from(key.vkCode).unwrap_or_default();
-        if handle_key(VIRTUAL_KEY(code), pressed, alt) {
+        let is_ours = key.dwExtraInfo == OWN_KEY;
+        if !is_ours && handle_key(VIRTUAL_KEY(code), pressed, alt) {
             return LRESULT(1);
         }
     }
@@ -168,6 +214,11 @@ fn handle_key(key: VIRTUAL_KEY, pressed: bool, alt: bool) -> bool {
     let send = |shortcut| hook.sender.send(shortcut).is_ok();
     let switching = SWITCHING.load(Ordering::Relaxed);
 
+    if hook.shortcuts.windows_key
+        && let Some(taken) = handle_windows_key(key, pressed, &send)
+    {
+        return taken;
+    }
     match key {
         VK_TAB if hook.shortcuts.switcher => {
             // Ctrl+Alt+Tab stays with Windows.
@@ -208,6 +259,70 @@ fn handle_key(key: VIRTUAL_KEY, pressed: bool, alt: bool) -> bool {
         }
         _ => false,
     }
+}
+
+/// `None` when the Windows key has nothing to do with it.
+fn handle_windows_key(
+    key: VIRTUAL_KEY,
+    pressed: bool,
+    send: &impl Fn(Shortcut) -> bool,
+) -> Option<bool> {
+    if key == VK_LWIN || key == VK_RWIN {
+        if pressed {
+            // A key held down repeats itself. The release after Windows+L is never seen, and the
+            // state, the one before this event, can be late: a new press needs only one of them.
+            let was_held = WINDOWS_HELD.swap(true, Ordering::Relaxed);
+            if !was_held || !is_down(key) {
+                WINDOWS_ALONE.store(true, Ordering::Relaxed);
+                WINDOWS_TAKEN.store(false, Ordering::Relaxed);
+                // Whatever happens until the release, the menu of Windows stays closed. Pressed
+                // from here, the other key would come before this one.
+                // SAFETY: Posts a message without pointers to this very thread.
+                let _ = unsafe {
+                    PostThreadMessageW(GetCurrentThreadId(), MASK_WINDOWS_KEY, WPARAM(0), LPARAM(0))
+                };
+            }
+            return Some(false);
+        }
+        WINDOWS_HELD.store(false, Ordering::Relaxed);
+        let is_alone = WINDOWS_ALONE.swap(false, Ordering::Relaxed);
+        if is_alone || WINDOWS_TAKEN.swap(false, Ordering::Relaxed) {
+            // Windows opens its menu only if no other key was pressed in between.
+            allow_foreground_change();
+            release(key);
+            if is_alone {
+                send(Shortcut::Apps);
+            }
+            return Some(true);
+        }
+        return Some(false);
+    }
+    if !is_down(VK_LWIN) && !is_down(VK_RWIN) {
+        return None;
+    }
+    // The release of a key pressed earlier does not count, nor those that virtual machines send.
+    if pressed {
+        WINDOWS_ALONE.store(false, Ordering::Relaxed);
+    }
+    if [VK_CONTROL, VK_MENU, VK_SHIFT].into_iter().any(is_down) {
+        return None;
+    }
+    let shortcut = match key {
+        VK_E => Shortcut::Files,
+        VK_I => Shortcut::Settings,
+        VK_A => Shortcut::Control,
+        VK_N => Shortcut::Notices,
+        VK_S | VK_Q => Shortcut::Search,
+        _ => return None,
+    };
+    if pressed {
+        WINDOWS_TAKEN.store(true, Ordering::Relaxed);
+        if !is_down(key) {
+            allow_foreground_change();
+            send(shortcut);
+        }
+    }
+    Some(true)
 }
 
 fn is_down(key: VIRTUAL_KEY) -> bool {

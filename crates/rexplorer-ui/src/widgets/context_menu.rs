@@ -16,13 +16,18 @@ use crate::glass_renderer::{GlassSurfaceSpec, SurfaceMode, draw_glass};
 use crate::icons::icon_for_action;
 use crate::spring::Spring;
 use crate::tokens::{DesignTokens, Typography, mix, with_alpha};
-use crate::widgets::{draw_pill_quad, draw_text_line, draw_vector_icon, scale_rect};
+use crate::widgets::{draw_pill_quad, draw_text_line, draw_vector_icon, scale_rect, text_width};
 
 /// Margin reserved around the visible slab for its shadow.
 const SHADOW_INSET: f32 = 5.0;
 /// Row padding, measured from the widget bounds (5 px inside the visible slab).
 const MENU_PAD: f32 = SHADOW_INSET + 5.0;
-const DEFAULT_WIDTH: f32 = 272.0;
+const MIN_WIDTH: f32 = 180.0;
+/// From the edge of a row to its label, and to the end of its shortcut.
+const LABEL_LEFT: f32 = 34.0;
+const ROW_END: f32 = 10.0;
+/// Between a label and its shortcut.
+const SHORTCUT_GAP: f32 = 28.0;
 const ROW_HEIGHT: f32 = 30.0;
 const SEPARATOR_HEIGHT: f32 = 11.0;
 const ICON_SIZE: f32 = 15.0;
@@ -80,7 +85,7 @@ impl<'a, Message> GlassContextMenu<'a, Message> {
             on_select: Box::new(on_select),
             open_generation: 0,
             openness: None,
-            width: Length::Fixed(DEFAULT_WIDTH),
+            width: Length::Fixed(context_menu_size(items).width),
         }
     }
 
@@ -98,7 +103,7 @@ impl<'a, Message> GlassContextMenu<'a, Message> {
         self
     }
 
-    /// Sets the menu width (default `272.0 px`).
+    /// Sets the menu width. By default, the longest line fits exactly.
     #[must_use]
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.width = width.into();
@@ -172,7 +177,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for GlassContextMenu<'_, Me
         limits: &layout::Limits,
     ) -> layout::Node {
         let h = self.total_height();
-        let size = limits.resolve(self.width, Length::Fixed(h), Size::new(272.0, h));
+        let size = limits.resolve(self.width, Length::Fixed(h), Size::new(MIN_WIDTH, h));
         layout::Node::new(size)
     }
 
@@ -431,16 +436,11 @@ impl<Message> GlassContextMenu<'_, Message> {
         );
 
         // Action label.
-        let text_left = pop_bounds.x + (MENU_PAD + 34.0) * scale;
-        let right_reserve = if action.shortcut.is_some() {
-            82.0
-        } else {
-            18.0
-        };
+        let text_left = pop_bounds.x + (MENU_PAD + LABEL_LEFT) * scale;
         let label_rect = Rectangle {
             x: text_left,
             y: row_y,
-            width: (pop_bounds.width - (MENU_PAD + 34.0 + right_reserve) * scale).max(20.0),
+            width: (pop_bounds.width - (MENU_PAD * 2.0 + LABEL_LEFT) * scale).max(20.0),
             height: row_h,
         };
         draw_text_line(
@@ -457,9 +457,10 @@ impl<Message> GlassContextMenu<'_, Message> {
         // Right-aligned keyboard shortcut.
         if let Some(shortcut) = &action.shortcut {
             let shortcut_rect = Rectangle {
-                x: pop_bounds.x + pop_bounds.width - (MENU_PAD + 82.0) * scale,
+                x: text_left,
                 y: row_y,
-                width: 72.0 * scale,
+                width: (pop_bounds.width - (MENU_PAD * 2.0 + LABEL_LEFT + ROW_END) * scale)
+                    .max(20.0),
                 height: row_h,
             };
             draw_text_line(
@@ -492,7 +493,22 @@ pub fn context_menu_size(items: &[MenuItem]) -> Size {
             MenuItem::Separator => SEPARATOR_HEIGHT,
         })
         .sum();
-    Size::new(DEFAULT_WIDTH, rows + MENU_PAD * 2.0)
+    let widest = items
+        .iter()
+        .filter_map(|item| match item {
+            MenuItem::Action(action) => Some(action),
+            MenuItem::Separator => None,
+        })
+        .map(|action| {
+            let shortcut = action.shortcut.as_ref().map_or(0.0, |shortcut| {
+                SHORTCUT_GAP + text_width(shortcut, Typography::CAPTION)
+            });
+            text_width(&action.label, Typography::BODY) + shortcut
+        })
+        .fold(0.0, f32::max);
+    // One pixel more, against rounding.
+    let width = (MENU_PAD * 2.0 + LABEL_LEFT + widest + ROW_END + 1.0).ceil();
+    Size::new(width.max(MIN_WIDTH), rows + MENU_PAD * 2.0)
 }
 
 /// Spring-animated *liquid glass* context menu with vector icons and gliding hover highlight.

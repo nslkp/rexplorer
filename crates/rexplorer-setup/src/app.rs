@@ -7,7 +7,7 @@ use iced::{
     Theme, window,
 };
 use rexplorer_core::i18n::{Language, SetupStrings};
-use rexplorer_core::{admin, config, session};
+use rexplorer_core::{admin, config, restore, session};
 use rexplorer_ui::tokens::with_alpha;
 use rexplorer_ui::{
     BadgeTone, ButtonVariant, DesignTokens, GlassButton, Icon, RadiusTokens, Spacing, Spring,
@@ -325,7 +325,7 @@ impl Setup {
                 if let Screen::Progress(progress) = &mut self.screen {
                     progress.outcome = Outcome::RollingBack;
                     return blocking(
-                        move || match engine::roll_back(text) {
+                        move || match restore::undo_installation(text) {
                             Ok(report) => report.failures,
                             Err(err) => vec![err.to_string()],
                         },

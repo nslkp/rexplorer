@@ -2,8 +2,12 @@
 
 use std::sync::Mutex;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromWindow, SetWindowRgn,
+};
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{
@@ -11,18 +15,21 @@ use windows::Win32::UI::Shell::{
     DefSubclassProc, SHAppBarMessage, SetWindowSubclass,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GWL_STYLE, GetSystemMetrics, GetWindowLongPtrW, HWND_TOPMOST, PostMessageW,
-    SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, SystemParametersInfoW, WM_APP, WM_NCACTIVATE, WM_PAINT, WS_CAPTION,
+    EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW,
+    GetWindowRect, HWND_TOPMOST, IsIconic, IsWindowVisible, PostMessageW, SM_CXSCREEN, SM_CYSCREEN,
+    SPI_GETWORKAREA, SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, SystemParametersInfoW, WM_APP, WM_NCACTIVATE, WM_PAINT, WS_CAPTION,
     WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
     WS_SYSMENU, WS_THICKFRAME,
 };
 use windows::core::BOOL;
 
+use crate::desktop::tray;
 use crate::desktop::windows::allow_foreground_change;
 use crate::dwm::WindowHandle;
 use crate::error::{CoreError, Result};
+use crate::shadow;
 
 /// Rectangle in physical screen pixels.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -34,13 +41,21 @@ pub struct ScreenRect {
 }
 
 impl ScreenRect {
-    const fn from_win32(rect: RECT) -> Self {
+    pub(super) const fn from_win32(rect: RECT) -> Self {
         Self {
             x: rect.left,
             y: rect.top,
             width: rect.right - rect.left,
             height: rect.bottom - rect.top,
         }
+    }
+
+    #[must_use]
+    pub const fn overlaps(self, other: Self) -> bool {
+        self.x < other.x + other.width
+            && other.x < self.x + self.width
+            && self.y < other.y + other.height
+            && other.y < self.y + self.height
     }
 
     /// Moves the rectangle by the smallest distance that keeps it inside `area`.
@@ -87,6 +102,86 @@ pub fn work_area() -> ScreenRect {
     }
 }
 
+/// Where `window` is on the screen, or `None` while it is minimized or gone.
+#[must_use]
+pub fn bounds(window: WindowHandle) -> Option<ScreenRect> {
+    let mut rect = RECT::default();
+    // SAFETY: Reads the state of a window; `rect` is a valid out-pointer.
+    unsafe {
+        if IsIconic(window.as_hwnd()).as_bool() {
+            return None;
+        }
+        GetWindowRect(window.as_hwnd(), &raw mut rect).ok()?;
+    }
+    Some(ScreenRect::from_win32(rect))
+}
+
+/// Whole screen holding the largest part of `window`.
+#[must_use]
+pub fn screen_of(window: WindowHandle) -> ScreenRect {
+    let mut info = MONITORINFO {
+        cbSize: u32::try_from(size_of::<MONITORINFO>()).unwrap_or_default(),
+        ..MONITORINFO::default()
+    };
+    // SAFETY: Always gives a screen, whose description goes to a valid, sized structure.
+    let read = unsafe {
+        let monitor = MonitorFromWindow(window.as_hwnd(), MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &raw mut info)
+    };
+    if read.as_bool() {
+        ScreenRect::from_win32(info.rcMonitor)
+    } else {
+        screen()
+    }
+}
+
+/// `window` and the visible windows lying over it, wherever they overlap.
+#[must_use]
+pub fn with_those_above(window: WindowHandle) -> Vec<WindowHandle> {
+    struct Search {
+        window: HWND,
+        area: RECT,
+        found: Vec<WindowHandle>,
+    }
+
+    /// Windows lists its windows from the front to the back.
+    unsafe extern "system" fn visit(hwnd: HWND, search: LPARAM) -> BOOL {
+        // SAFETY: Points to the `Search` below, alive during the whole enumeration.
+        let search = unsafe { &mut *(search.0 as *mut Search) };
+        if hwnd == search.window {
+            return BOOL(0);
+        }
+        let mut rect = RECT::default();
+        // SAFETY: Only queries windows, which may be gone: the calls then fail.
+        let is_over = unsafe {
+            IsWindowVisible(hwnd).as_bool()
+                && GetWindowRect(hwnd, &raw mut rect).is_ok()
+                && rect.left < search.area.right
+                && rect.right > search.area.left
+                && rect.top < search.area.bottom
+                && rect.bottom > search.area.top
+        };
+        if is_over {
+            search.found.extend(WindowHandle::from_raw(hwnd.0 as isize));
+        }
+        BOOL(1)
+    }
+
+    let mut search = Search {
+        window: window.as_hwnd(),
+        area: RECT::default(),
+        // Its shadow lies below it, but belongs to it.
+        found: std::iter::once(window).chain(shadow::of(window)).collect(),
+    };
+    // SAFETY: `search` outlives the enumeration, which ends early with an "error" once the window
+    // itself is reached.
+    unsafe {
+        let _ = GetWindowRect(search.window, &raw mut search.area);
+        let _ = EnumWindows(Some(visit), LPARAM((&raw mut search) as isize));
+    }
+    search.found
+}
+
 /// Physical pixels per logical pixel for `window`.
 #[must_use]
 #[allow(clippy::cast_precision_loss)] // DPI values are tiny.
@@ -94,6 +189,15 @@ pub fn scale(window: WindowHandle) -> f32 {
     // SAFETY: Only queries the window; returns 0 when it no longer exists.
     let dpi = unsafe { GetDpiForWindow(window.as_hwnd()) };
     if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
+}
+
+/// Where the pointer is, in screen pixels. `None` while another session has the screen.
+#[must_use]
+pub fn pointer() -> Option<(i32, i32)> {
+    let mut place = POINT::default();
+    // SAFETY: valid place for the result.
+    unsafe { GetCursorPos(&raw mut place) }.ok()?;
+    Some((place.x, place.y))
 }
 
 /// Blocks until the screen shows its next frame.
@@ -187,6 +291,18 @@ pub fn draw_first(window: WindowHandle) {
     let _ = unsafe { PostMessageW(Some(window.as_hwnd()), WM_PAINT, WPARAM(0), LPARAM(0)) };
 }
 
+/// Keeps only `area` of `window`, in its own pixels. Around it, nothing is drawn and the pointer
+/// goes to the windows below.
+pub fn set_touch_area(window: WindowHandle, area: ScreenRect) {
+    // SAFETY: Windows owns the region once it accepts it, and it is deleted otherwise.
+    unsafe {
+        let region = CreateRectRgn(area.x, area.y, area.x + area.width, area.y + area.height);
+        if !region.is_invalid() && SetWindowRgn(window.as_hwnd(), Some(region), false) == 0 {
+            let _ = DeleteObject(region.into());
+        }
+    }
+}
+
 /// Hides `window` without destroying it, so it reopens instantly.
 pub fn hide(window: WindowHandle) {
     // SAFETY: Hides a window owned by this process.
@@ -219,7 +335,7 @@ impl ReservedEdge {
         let mut data = appbar_data(window, edge);
         data.uCallbackMessage = WM_APP + 0x52;
         // SAFETY: `data` is a valid, sized `APPBARDATA`.
-        if unsafe { SHAppBarMessage(ABM_NEW, &raw mut data) } == 0 {
+        if unsafe { appbar_message(ABM_NEW, &mut data) } == 0 {
             return Err(CoreError::InvalidArgument("screen edge refused by Windows"));
         }
         if let Ok(mut reserved) = RESERVED.lock() {
@@ -251,10 +367,10 @@ impl ReservedEdge {
         };
         fit(&mut data.rc);
         // SAFETY: `data` is a valid, sized `APPBARDATA`; both calls only update `rc`.
-        unsafe { SHAppBarMessage(ABM_QUERYPOS, &raw mut data) };
+        unsafe { appbar_message(ABM_QUERYPOS, &mut data) };
         fit(&mut data.rc);
         // SAFETY: Same as above.
-        unsafe { SHAppBarMessage(ABM_SETPOS, &raw mut data) };
+        unsafe { appbar_message(ABM_SETPOS, &mut data) };
         ScreenRect::from_win32(data.rc)
     }
 }
@@ -284,13 +400,23 @@ pub fn release_all_edges() {
 fn release(window: WindowHandle) {
     let mut data = appbar_data(window, Edge::Top);
     // SAFETY: `data` is a valid, sized `APPBARDATA`. Unknown windows are ignored.
-    unsafe { SHAppBarMessage(ABM_REMOVE, &raw mut data) };
+    unsafe { appbar_message(ABM_REMOVE, &mut data) };
 }
 
 unsafe extern "system" fn on_console_stop(_event: u32) -> BOOL {
     release_all_edges();
     // Not handled: Windows goes on and ends the process.
     BOOL(0)
+}
+
+/// Talks to the task bar itself: Windows prepares these messages for the program that owns the
+/// window it finds.
+///
+/// # Safety
+/// `data` must be sized, and fit `message`.
+unsafe fn appbar_message(message: u32, data: &mut APPBARDATA) -> usize {
+    // SAFETY: up to the caller.
+    tray::step_aside(|| unsafe { SHAppBarMessage(message, data) })
 }
 
 fn appbar_data(window: WindowHandle, edge: Edge) -> APPBARDATA {

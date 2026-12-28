@@ -6,12 +6,20 @@ use std::os::windows::ffi::OsStrExt;
 
 use windows::Win32::Foundation::{CloseHandle, GetLastError, HANDLE};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
-use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, WaitForSingleObject,
+};
+use windows::Win32::UI::Shell::{
+    SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 use windows::core::{PCWSTR, w};
 
 use crate::error::{CoreError, Result};
+use crate::registry::{self, Hive, RegistryValue};
+
+/// What the maker of the PC says about it, written by Windows at each start.
+const BIOS_SUBKEY: &str = r"HARDWARE\DESCRIPTION\System\BIOS";
 
 /// Outcome of [`ensure_elevated`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +39,23 @@ impl Drop for OwnedHandle {
             let _ = unsafe { CloseHandle(self.0) };
         }
     }
+}
+
+/// Whether Windows runs in a virtual machine, where a mistake costs nothing.
+#[must_use]
+pub fn is_virtual_machine() -> bool {
+    let read = |name| match registry::read_value(Hive::Hklm, BIOS_SUBKEY, name) {
+        Ok(Some(RegistryValue::Sz(text))) => text,
+        _ => String::new(),
+    };
+    names_virtual_machine(&read("SystemManufacturer"), &read("SystemProductName"))
+}
+
+fn names_virtual_machine(manufacturer: &str, product: &str) -> bool {
+    let name = format!("{manufacturer} {product}");
+    ["VMware", "VirtualBox", "innotek", "QEMU", "Virtual Machine"]
+        .iter()
+        .any(|known| name.contains(known))
 }
 
 /// Returns `true` if the current process is running with elevated administrator privileges.
@@ -127,6 +152,36 @@ pub fn relaunch_elevated(args_override: Option<&[&str]>) -> Result<()> {
     }
 }
 
+/// Runs this program again as an administrator, waits for its end and returns its exit code.
+///
+/// # Errors
+/// Returns an error if the user refuses or if Windows cannot start it.
+pub fn run_elevated(args: &[&str]) -> Result<u32> {
+    let exe = to_wide_null(std::env::current_exe()?.as_os_str());
+    let params = to_wide_null(OsStr::new(&join_windows_args(args.iter().copied())));
+    let mut request = SHELLEXECUTEINFOW {
+        cbSize: u32::try_from(size_of::<SHELLEXECUTEINFOW>()).unwrap_or_default(),
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(exe.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..SHELLEXECUTEINFOW::default()
+    };
+    // SAFETY: Every string is NUL-terminated and outlives the call. The process handle is closed
+    // once it has ended.
+    unsafe {
+        ShellExecuteExW(&raw mut request)
+            .map_err(|err| CoreError::from_windows("ShellExecuteExW(runas)", &err))?;
+        WaitForSingleObject(request.hProcess, INFINITE);
+        let mut code = 0;
+        let read = GetExitCodeProcess(request.hProcess, &raw mut code);
+        let _ = CloseHandle(request.hProcess);
+        read.map_err(|err| CoreError::from_windows("GetExitCodeProcess", &err))?;
+        Ok(code)
+    }
+}
+
 /// Checks for administrator privileges and triggers a UAC relaunch if not elevated.
 ///
 /// # Errors
@@ -202,6 +257,20 @@ mod tests {
             quote_windows_arg(r#"hello "world""#),
             r#""hello \"world\"""#
         );
+    }
+
+    #[test]
+    fn virtual_machines_are_told_apart() {
+        assert!(names_virtual_machine("VMware, Inc.", "VMware20,1"));
+        assert!(names_virtual_machine(
+            "Microsoft Corporation",
+            "Virtual Machine"
+        ));
+        assert!(!names_virtual_machine(
+            "Microsoft Corporation",
+            "Surface Pro"
+        ));
+        assert!(!names_virtual_machine("", ""));
     }
 
     #[test]

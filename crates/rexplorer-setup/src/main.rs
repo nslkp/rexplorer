@@ -132,7 +132,7 @@ fn restore_windows(language: Language) -> rexplorer_core::Result<ExitCode> {
     }
 
     println!("{}", text.restoring);
-    let report = engine::roll_back(&language.strings().setup)?;
+    let report = restore::undo_installation(&language.strings().setup)?;
     if report.used_fallback_defaults {
         println!("{}", text.no_backup);
     }

@@ -54,6 +54,8 @@ pub struct GlassInput<'a, Message> {
     icon: Option<Icon>,
     pill: bool,
     enabled: bool,
+    id: Option<&'static str>,
+    secret: bool,
     inner: Element<'a, Message>,
     width: Length,
 }
@@ -70,6 +72,8 @@ impl<'a, Message: Clone + 'a> GlassInput<'a, Message> {
             icon: None,
             pill: false,
             enabled: false,
+            id: None,
+            secret: false,
             inner: inner.into(),
             width: Length::Fill,
         }
@@ -100,8 +104,32 @@ impl<'a, Message: Clone + 'a> GlassInput<'a, Message> {
             icon: Some(Icon::Search),
             pill: true,
             enabled: true,
+            id: None,
+            secret: false,
             inner: inner.into(),
             width: Length::Fill,
+        }
+    }
+
+    /// Names the field, to focus it. Comes before the callbacks.
+    #[must_use]
+    pub fn id(mut self, id: &'static str) -> Self {
+        self.id = Some(id);
+        self
+    }
+
+    /// Hides what is typed. Comes before the callbacks.
+    #[must_use]
+    pub fn secret(mut self) -> Self {
+        self.secret = true;
+        self
+    }
+
+    fn finish(&self, input: TextInput<'a, Message>) -> Element<'a, Message> {
+        let input = input.secure(self.secret);
+        match self.id {
+            Some(id) => input.id(id).into(),
+            None => input.into(),
         }
     }
 
@@ -110,15 +138,15 @@ impl<'a, Message: Clone + 'a> GlassInput<'a, Message> {
     pub fn on_input(mut self, callback: impl Fn(String) -> Message + 'a) -> Self {
         self.enabled = true;
         let on_in: Box<dyn Fn(String) -> Message + 'a> = Box::new(callback);
-        self.inner = build_inner_input(
+        let input = build_inner_input(
             &self.tokens,
             &self.placeholder,
             &self.value_snapshot,
             self.icon,
             Some(on_in),
             None,
-        )
-        .into();
+        );
+        self.inner = self.finish(input);
         self
     }
 
@@ -131,15 +159,15 @@ impl<'a, Message: Clone + 'a> GlassInput<'a, Message> {
     ) -> Self {
         self.enabled = true;
         let on_in: Box<dyn Fn(String) -> Message + 'a> = Box::new(on_input);
-        self.inner = build_inner_input(
+        let input = build_inner_input(
             &self.tokens,
             &self.placeholder,
             &self.value_snapshot,
             self.icon,
             Some(on_in),
             Some(on_submit),
-        )
-        .into();
+        );
+        self.inner = self.finish(input);
         self
     }
 
@@ -453,4 +481,41 @@ pub fn search_input<'a, Message: Clone + 'a>(
     on_input: impl Fn(String) -> Message + 'a,
 ) -> GlassInput<'a, Message> {
     GlassInput::search(tokens, placeholder, value, on_input)
+}
+
+/// Compact field that replaces a label while it is edited, such as a file name.
+#[must_use]
+pub fn inline_input<'a, Message: Clone + 'a>(
+    tokens: &DesignTokens,
+    id: &'static str,
+    value: &str,
+    on_input: impl Fn(String) -> Message + 'a,
+    on_submit: Message,
+) -> TextInput<'a, Message> {
+    let p = tokens.palette;
+    let radius = tokens.radius.sm();
+    let fill = if tokens.is_dark() {
+        Color::from_rgba(0.0, 0.0, 0.0, 0.35)
+    } else {
+        Color::from_rgba(1.0, 1.0, 1.0, 0.85)
+    };
+    iced_input("", value)
+        .id(id)
+        .size(Typography::BODY)
+        .padding([3.0, 7.0])
+        .width(Length::Fill)
+        .on_input(on_input)
+        .on_submit(on_submit)
+        .style(move |_: &Theme, _| iced_input::Style {
+            background: Background::Color(fill),
+            border: Border {
+                color: p.accent,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            icon: p.text_muted,
+            placeholder: p.text_muted,
+            value: p.text_primary,
+            selection: with_alpha(p.accent, 0.45),
+        })
 }

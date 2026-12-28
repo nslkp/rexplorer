@@ -2,7 +2,8 @@
 //!
 //! Keeps all Win32/DWM API calls strictly confined to `rexplorer-core`.
 
-use rexplorer_core::dwm::{self, WindowHandle, WindowStyle};
+use rexplorer_core::dwm::{self, BackdropType, CornerPreference, WindowHandle, WindowStyle};
+use rexplorer_core::shadow;
 
 use crate::tokens::DesignTokens;
 
@@ -24,6 +25,32 @@ pub fn apply_to_raw_id(raw_id: u64, tokens: &DesignTokens) -> rexplorer_core::Re
     };
 
     dwm::apply_window_style(hwnd, &style)
+}
+
+/// Leaves the shape of the window to what it draws, with corners of `radius` logical pixels. The
+/// shadow follows them; the one of Windows cannot, and would leave a gap in each corner.
+///
+/// Call it from the thread of the window.
+///
+/// # Errors
+/// Returns an error if `raw_id` is invalid (`0`) or if Windows rejects the DWM attributes.
+pub fn draw_own_shape(
+    raw_id: u64,
+    tokens: &DesignTokens,
+    radius: f32,
+) -> rexplorer_core::Result<()> {
+    let hwnd = window_handle(raw_id)?;
+    dwm::apply_window_style(
+        hwnd,
+        &WindowStyle {
+            backdrop: BackdropType::None,
+            corners: CornerPreference::DoNotRound,
+            dark_mode: Some(tokens.is_dark()),
+            extend_frame: true,
+        },
+    )?;
+    dwm::hide_border(hwnd)?;
+    shadow::attach(hwnd, radius)
 }
 
 /// Re-clears the native surface under the GPU frame. Call it when the window is resized so stale

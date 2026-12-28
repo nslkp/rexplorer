@@ -58,6 +58,9 @@ pub struct BackdropTexture {
     pub height: u32,
     /// Straight RGBA8 pixel buffer (`width * height * 4` bytes).
     pub rgba: Arc<[u8]>,
+    /// Whether it is exactly what lies behind the window: it fills it, whatever its proportions.
+    /// Halving 29 rows gives 14: keeping the proportions would magnify the picture.
+    pub is_live: bool,
     /// Short label describing the active backdrop.
     pub label: String,
 }
@@ -81,6 +84,7 @@ impl BackdropTexture {
             width,
             height,
             rgba: Arc::from(rgba),
+            is_live: false,
             label: preset.label().to_owned(),
         }
     }
@@ -93,6 +97,7 @@ impl BackdropTexture {
             width,
             height,
             rgba,
+            is_live: true,
             label: String::new(),
         }
     }
@@ -134,6 +139,7 @@ impl BackdropTexture {
             width,
             height,
             rgba: Arc::from(rgba_img.into_raw()),
+            is_live: false,
             label,
         })
     }

@@ -28,6 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PCWSTR;
 
 use crate::backup::RegistryTarget;
+use crate::desktop::apps::{self, SettingsPage};
 use crate::dwm::WindowHandle;
 use crate::error::{CoreError, Result};
 use crate::i18n::MenuStrings;
@@ -338,17 +339,21 @@ pub fn execute_action(action: &ActionId, target: &ContextTarget) -> Result<Actio
     match action {
         ActionId::Open => {
             let path = target_path(target)?;
-            shell_execute("open", path.as_os_str(), None, None)?;
+            crate::desktop::with_com(|| {
+                shell_execute("open", path.as_os_str(), None, path.parent())
+            })?;
             Ok(ActionOutcome::Executed)
         }
         ActionId::RunAsAdmin => {
             let path = target_path(target)?;
-            shell_execute("runas", path.as_os_str(), None, None)?;
+            crate::desktop::with_com(|| {
+                shell_execute("runas", path.as_os_str(), None, path.parent())
+            })?;
             Ok(ActionOutcome::Executed)
         }
         ActionId::ShowProperties => {
             let path = target_path(target)?;
-            shell_execute("properties", path.as_os_str(), None, None)?;
+            crate::files::show_properties(path)?;
             Ok(ActionOutcome::Executed)
         }
         ActionId::OpenTerminalHere => {
@@ -362,27 +367,17 @@ pub fn execute_action(action: &ActionId, target: &ContextTarget) -> Result<Actio
                 }
             };
             // Prefer Windows Terminal (`wt.exe`), falling back cleanly to `powershell.exe`.
-            if shell_execute("open", OsStr::new("wt.exe"), None, Some(dir.as_os_str())).is_err() {
-                shell_execute(
-                    "open",
-                    OsStr::new("powershell.exe"),
-                    None,
-                    Some(dir.as_os_str()),
-                )?;
+            if shell_execute("open", OsStr::new("wt.exe"), None, Some(&dir)).is_err() {
+                shell_execute("open", OsStr::new("powershell.exe"), None, Some(&dir))?;
             }
             Ok(ActionOutcome::Executed)
         }
         ActionId::DisplaySettings => {
-            shell_execute("open", OsStr::new("ms-settings:display"), None, None)?;
+            apps::open_settings(SettingsPage::Display)?;
             Ok(ActionOutcome::Executed)
         }
         ActionId::Personalize => {
-            shell_execute(
-                "open",
-                OsStr::new("ms-settings:personalization"),
-                None,
-                None,
-            )?;
+            apps::open_settings(SettingsPage::Appearance)?;
             Ok(ActionOutcome::Executed)
         }
         ActionId::OpenClassicMenu => Ok(ActionOutcome::FallbackToClassicMenu),
@@ -691,12 +686,12 @@ fn shell_execute(
     verb: &str,
     file: &OsStr,
     params: Option<&OsStr>,
-    directory: Option<&OsStr>,
+    directory: Option<&Path>,
 ) -> Result<()> {
     let verb_wide = to_wide_null(OsStr::new(verb));
     let file_wide = to_wide_null(file);
     let params_wide = params.map(to_wide_null);
-    let dir_wide = directory.map(to_wide_null);
+    let dir_wide = directory.map(|dir| to_wide_null(dir.as_os_str()));
 
     let params_ptr = params_wide
         .as_ref()

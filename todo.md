@@ -49,8 +49,10 @@ Feuille de route de développement du workspace **Rexplorer** (*"A better Window
 - [x] Affichage de l'heure et du titre de la fenêtre active (`EnumWindows` / hooks dans `rexplorer-core`).
 - [x] **Dock** en bas avec animations et lancement d'applis.
 - [x] Centre de contrôle (Wi-Fi, volume, batterie, luminosité).
-- [ ] Zone de notification (systray) : possible seulement une fois `explorer.exe` remplacé, car il reçoit seul les icônes des applications (à faire avec l'étape 6).
+- [ ] Zone de notification (systray) et notifications, seules : `cargo run -p rexplorer-shell -- --only bar,tray,notices`. *(À confirmer en VM.)*
 - [x] **Spotlight** / recherche rapide et `Alt+Tab` custom.
+- [x] Launchpad en plein écran, depuis le dock ou la touche Windows : pages, dossiers, glisser-déposer, recherche dès la première lettre, icônes gardées sur le disque (`--only apps`).
+- [x] Icônes du dock déplaçables à la souris, et applis du Launchpad à y déposer.
 - [x] Menu contextuel bureau / système (clic droit) rendu via `rexplorer-ui`, avec fallback propre vers le menu Windows classique.
 - [x] Menu de la fenêtre active en cliquant sur son nom dans la barre (réduire, agrandir, dock, fermer).
 - [x] Test de chaque élément seul : `cargo run -p rexplorer-shell -- --only bar,dock,control,search,switcher,menu`.
@@ -73,22 +75,27 @@ Feuille de route de développement du workspace **Rexplorer** (*"A better Window
 
 ## Étape 5 — Applications système
 ### `crates/rexplorer-files`
-- [ ] Navigation dossiers et gestion des disques (`sysinfo`).
-- [ ] Système d'onglets multiples.
-- [ ] Rafraîchissement temps réel (`notify`).
-- [ ] Intégration de la Corbeille native Windows (`trash`).
-- [ ] Prévisualisation rapide (**Quick Look**).
-- [ ] Menu contextuel fichiers/dossiers stylé `rexplorer-ui` (actions système déléguées à `rexplorer-core`).
+- [x] Navigation dossiers et gestion des disques (`sysinfo`).
+- [x] Système d'onglets multiples.
+- [x] Rafraîchissement temps réel (`notify`).
+- [x] Intégration de la Corbeille native Windows (`trash`).
+- [x] Prévisualisation rapide (**Quick Look**).
+- [x] Aperçus poussés : lecteur audio/vidéo, code coloré, PDF, Word/Excel, tableaux, contenu des archives.
+- [x] Archives sans autre logiciel : extraction (ZIP, 7z, RAR, TAR, ISO…) et compression (ZIP, 7z, TAR), avec mot de passe.
+- [x] Menu contextuel fichiers/dossiers stylé `rexplorer-ui` (actions système déléguées à `rexplorer-core`).
+- [ ] *(Idée, pour plus tard)* Clic droit sur un fichier ou un dossier : afficher les programmes qui l'utilisent et pouvoir les arrêter, pour le supprimer quand Windows refuse.
 
 ### `crates/rexplorer-settings`
-- [ ] Remplacement unifié de `SystemSettings.exe` et `control.exe`.
-- [ ] Réglages : affichage, audio, réseau, thème, service `rexplorer-svc` (refonte fenêtres `rexplorer-dwm` et écran de connexion `rexplorer-logon`), menu contextuel (avec retour au menu Windows classique), applications au démarrage.
-- [ ] Bouton *Restore default Windows* branché sur `rexplorer-core::restore`.
+- [x] Remplacement unifié de `SystemSettings.exe` et `control.exe` : mêmes onglets, pages et réglages que Windows (lus par ses propres modules), plus un onglet Rexplorer. Manquent les réglages que Windows réserve à sa propre application.
+- [x] Réglages : affichage, audio, réseau, thème, service `rexplorer-svc` (refonte fenêtres `rexplorer-dwm` et écran de connexion `rexplorer-logon`), menu contextuel (avec retour au menu Windows classique), applications au démarrage.
+- [x] Bouton *Restore default Windows* branché sur `rexplorer-core::restore`.
 
 ## Étape 6 — Switch réel & Validation (VM obligatoire)
 *Tout ce qui touche à l'injection dans `dwm.exe` et `LogonUI.exe` doit impérativement être validé en VM avant tout déploiement sur la machine principale.*
-- [ ] Brancher le remplacement effectif de `Winlogon\Shell` et l'inscription de `rexplorer-svc` dans `rexplorer-setup`.
-- [ ] Ajouter un fallback automatique vers `explorer.exe` en cas de crash de `rexplorer-shell`.
+- [ ] Brancher le remplacement effectif de `Winlogon\Shell` et l'inscription de `rexplorer-svc` dans `rexplorer-setup`. *(Bureau : essayé en VM, activé dans l'installeur, pour le compte de l'utilisateur seulement ; installé sur le PC le 28/12/2026, premier démarrage réussi. Service : l'installeur ne le propose qu'en VM, jusqu'à l'essai complet avec `tools/vm/test-installation.ps1`. Essai mis de côté le 28/12/2026 : l'utilisateur ne veut plus de la VM.)*
+- [x] Garder `explorer.exe` en moteur caché, réduit au minimum : Windows ne laisse que les programmes signés par Microsoft faire tourner les applications du Store et les notifications. *(Essayé en VM avec `tools/vm/test-bureau.ps1`.)*
+- [x] Notifications *liquid glass*, icônes près de l'heure et raccourcis de la touche Windows. *(Essayés en VM.)*
+- [x] Ajouter un fallback automatique vers `explorer.exe` en cas de crash de `rexplorer-shell`. *(Essayé en VM.)*
 - [ ] Tester en **VM** (Hyper-V / VirtualBox) : installation complète, service `rexplorer-svc`, injection `rexplorer-dwm` (`dwm.exe`) et `rexplorer-logon` (`LogonUI.exe`), reboot et écran *Welcome*.
 - [ ] Valider en **VM** le garde-fou anti-crash / symbole ou offset introuvable (retour silencieux à l'UI Windows native).
 - [ ] Tester le rollback complet (`--restore`) dans la VM : désinscription propre de `rexplorer-svc`, déchargement/retrait des DLLs, suppression de la valeur IFEO `Debugger` (`taskmgr.exe`), restauration de `dwm.exe`, `LogonUI.exe`, `Taskmgr.exe`, `explorer.exe` et du menu contextuel classique.
@@ -99,5 +106,7 @@ Feuille de route de développement du workspace **Rexplorer** (*"A better Window
 - [x] Créer la crate binaire `crates/rexplorer-taskmgr` réutilisant `rexplorer-ui` (*liquid glass*) et la configuration centralisée de `rexplorer-core`.
 - [ ] Monitoring temps réel (hors thread UI) : CPU, RAM, GPU, disque et réseau avec graphiques temps réel minimalistes.
 - [ ] Gestion des processus : recherche/filtrage, arrêt (*kill*) et suspension/reprise des processus via `rexplorer-core`.
+- [ ] *(Idée, pour plus tard)* Plus rapide que le Gestionnaire des tâches de Windows.
+- [ ] *(Idée, pour plus tard)* Historique jusqu'à 30 jours.
 - [ ] Brancher le remplacement propre de `Taskmgr.exe` via IFEO (`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe` → `Debugger` = `rexplorer-taskmgr.exe`) dans `rexplorer-setup` (interception de `Ctrl+Shift+Échap`, `Ctrl+Alt+Supp → Gestionnaire des tâches` et `taskmgr`, sans toucher au binaire système `Taskmgr.exe`).
-- [ ] Valider le rollback (`--restore` : suppression de la valeur IFEO `Debugger` et retour instantané au Gestionnaire des tâches Windows d'origine).
+- [ ] Valider le rollback (`--restore` : suppression de la valeur IFEO `Debugger` et retour instantané au Gestionnaire des tâches Windows d'origine).

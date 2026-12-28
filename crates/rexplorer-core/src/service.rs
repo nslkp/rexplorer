@@ -14,7 +14,8 @@ use windows::Win32::Foundation::{
     ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_NOT_ACTIVE,
 };
 use windows::Win32::Storage::FileSystem::{
-    GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW,
+    VS_FIXEDFILEINFO, VerQueryValueW,
 };
 use windows::Win32::System::Services::{
     ChangeServiceConfigW, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
@@ -50,6 +51,32 @@ pub const SERVICE_STATE_VALUES: [&str; 4] = [
     DWM_SYMBOLS_VALUE,
 ];
 
+/// What the service remembers about a target. Anyone can read it, unlike the answers of the service.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TargetChoice {
+    pub is_enabled: bool,
+    /// The service gave the target back to Windows after a problem.
+    pub is_blocked: bool,
+}
+
+/// Reads what the user chose for `target`, and whether it holds.
+#[must_use]
+pub fn target_choice(target: Target) -> TargetChoice {
+    let stored = registry::read_value(Hive::Hklm, SERVICE_STATE_SUBKEY, target.name());
+    let Ok(Some(RegistryValue::Sz(json))) = stored else {
+        return TargetChoice::default();
+    };
+    parse_choice(&json)
+}
+
+fn parse_choice(json: &str) -> TargetChoice {
+    let state: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    TargetChoice {
+        is_enabled: state["enabled"].as_bool().unwrap_or_default(),
+        is_blocked: !state["blocked"].is_null(),
+    }
+}
+
 /// Filename of the `user-mode` DLL injected into `dwm.exe`.
 pub const DWM_DLL_NAME: &str = "rexplorer_dwm.dll";
 
@@ -65,8 +92,20 @@ pub const TASKMGR_EXE_NAME: &str = "rexplorer-taskmgr.exe";
 /// Filename of the deployed installer, kept on disk for `--welcome` and `--restore`.
 pub const SETUP_EXE_NAME: &str = "rexplorer-setup.exe";
 
+/// Desktop, that replaces `explorer.exe`.
+pub const SHELL_EXE_NAME: &str = "rexplorer-shell.exe";
+
+/// File manager.
+pub const FILES_EXE_NAME: &str = "rexplorer-files.exe";
+
+/// Settings.
+pub const SETTINGS_EXE_NAME: &str = "rexplorer-settings.exe";
+
 /// Every file the installer may deploy into [`crate::paths::bin_dir`].
-pub const DEPLOYED_FILES: [&str; 5] = [
+pub const DEPLOYED_FILES: [&str; 8] = [
+    SHELL_EXE_NAME,
+    FILES_EXE_NAME,
+    SETTINGS_EXE_NAME,
     DWM_DLL_NAME,
     LOGON_DLL_NAME,
     SERVICE_EXE_NAME,
@@ -353,7 +392,20 @@ pub fn deploy_files(source_dir: &Path, bin_dir: &Path, files: &[&str]) -> Result
 
     fs::create_dir_all(bin_dir)?;
     for name in files {
-        fs::copy(source_dir.join(name), bin_dir.join(name))?;
+        let (source, target) = (source_dir.join(name), bin_dir.join(name));
+        match fs::copy(&source, &target) {
+            // The former version is running, for instance as the desktop of this session.
+            Err(err) if is_file_locked(&err) && target.exists() => {
+                let retired = retire(&target)?;
+                if let Err(err) = fs::copy(&source, &target) {
+                    // The desktop of the next sign-in must not be missing.
+                    let _ = fs::remove_file(&target);
+                    fs::rename(&retired, &target)?;
+                    return Err(err.into());
+                }
+            }
+            result => drop(result?),
+        }
     }
     tracing::info!(path = %bin_dir.display(), ?files, "Deployed files");
     Ok(())
@@ -372,9 +424,8 @@ pub fn remove_deployed_files(bin_dir: &Path) -> Result<CleanupReport> {
 
     for file_name in DEPLOYED_FILES {
         // Best-effort cleanup of any previously retired copy.
-        let retired_path = bin_dir.join(format!("{file_name}.removed"));
-        if retired_path.exists() {
-            let _ = fs::remove_file(&retired_path);
+        for index in 0..RETIRED_COPIES {
+            let _ = fs::remove_file(retired_path(&bin_dir.join(file_name), index));
         }
 
         let path = bin_dir.join(file_name);
@@ -388,7 +439,7 @@ pub fn remove_deployed_files(bin_dir: &Path) -> Result<CleanupReport> {
                 report.removed.push(path);
             }
             Err(err) if is_file_locked(&err) => {
-                fs::rename(&path, &retired_path)?;
+                let retired_path = retire(&path)?;
                 tracing::warn!(
                     from = %path.display(),
                     to = %retired_path.display(),
@@ -400,7 +451,56 @@ pub fn remove_deployed_files(bin_dir: &Path) -> Result<CleanupReport> {
         }
     }
 
+    if report.retired.is_empty() {
+        // Refused while it holds anything else, which is not ours to remove.
+        let _ = fs::remove_dir(bin_dir);
+    } else {
+        // The desktop still runs from there: Windows finishes at its next start.
+        for path in report.retired.iter().map(PathBuf::as_path).chain([bin_dir]) {
+            if let Err(err) = remove_at_restart(path) {
+                tracing::warn!(%err, path = %path.display(), "Stays after the restart");
+            }
+        }
+    }
+
     Ok(report)
+}
+
+/// Asks Windows to delete a file, or an empty folder, at its next start.
+fn remove_at_restart(path: &Path) -> Result<()> {
+    let path = to_wide_null(path.as_os_str());
+    // SAFETY: `path` is NUL-terminated and outlives the call.
+    unsafe {
+        MoveFileExW(
+            PCWSTR(path.as_ptr()),
+            PCWSTR::null(),
+            MOVEFILE_DELAY_UNTIL_REBOOT,
+        )
+    }
+    .map_err(|err| CoreError::from_windows("MoveFileExW", &err))
+}
+
+/// How many running versions of a file can be waiting for their removal.
+const RETIRED_COPIES: usize = 8;
+
+fn retired_path(path: &Path, index: usize) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".removed");
+    if index > 0 {
+        name.push(index.to_string());
+    }
+    name.into()
+}
+
+/// Moves a file in use out of the way and returns its new place. A running program allows that,
+/// unlike a change of its content.
+fn retire(path: &Path) -> Result<PathBuf> {
+    let free = (0..RETIRED_COPIES)
+        .map(|index| retired_path(path, index))
+        .find(|place| !place.exists() || fs::remove_file(place).is_ok())
+        .ok_or(CoreError::InvalidArgument("restart Windows first"))?;
+    fs::rename(path, &free)?;
+    Ok(free)
 }
 
 /// Redirects `taskmgr.exe` to `taskmgr_exe` via IFEO (`Debugger`) without modifying `Taskmgr.exe`.
@@ -540,6 +640,19 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_choice_kept_by_the_service() {
+        let choice = |is_enabled, is_blocked| TargetChoice {
+            is_enabled,
+            is_blocked,
+        };
+        let running = r#"{"enabled":true,"trial":null,"blocked":null}"#;
+        assert_eq!(parse_choice(running), choice(true, false));
+        let blocked = r#"{"enabled":true,"blocked":{"versions":"v1","reason":"crashed"}}"#;
+        assert_eq!(parse_choice(blocked), choice(true, true));
+        assert_eq!(parse_choice("nonsense"), choice(false, false));
+    }
+
+    #[test]
     fn deploys_nothing_when_a_file_is_missing() {
         let dir = std::env::temp_dir().join(format!("rexplorer_deploy_{}", std::process::id()));
         let (source, bin) = (dir.join("source"), dir.join("bin"));
@@ -551,6 +664,37 @@ mod tests {
 
         deploy_files(&source, &bin, &[SETUP_EXE_NAME]).expect("deploy setup");
         assert!(bin.join(SETUP_EXE_NAME).is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_running_program_is_replaced_then_removed() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = std::env::temp_dir().join(format!("rexplorer_update_{}", std::process::id()));
+        let (source, bin) = (dir.join("source"), dir.join("bin"));
+        for (folder, content) in [(&source, "new"), (&bin, "old")] {
+            fs::create_dir_all(folder).expect("create dir");
+            fs::write(folder.join(SHELL_EXE_NAME), content).expect("write shell");
+        }
+        let target = bin.join(SHELL_EXE_NAME);
+        // Like Windows does for a running program: it can be read, moved, but not written.
+        let hold = || {
+            let mut options = fs::OpenOptions::new();
+            options.read(true).share_mode(1 | 4).open(&target)
+        };
+        let old = hold().expect("hold the old version");
+        deploy_files(&source, &bin, &[SHELL_EXE_NAME]).expect("update");
+        assert_eq!(fs::read(&target).expect("read"), b"new");
+        let new = hold().expect("hold the new version");
+        // Moved out of the way while still open, or deleted once closed.
+        deploy_files(&source, &bin, &[SHELL_EXE_NAME]).expect("second update");
+        assert_eq!(fs::read(&target).expect("read"), b"new");
+        drop((old, new));
+
+        remove_deployed_files(&bin).expect("cleanup");
+        // Its empty folder goes with it.
+        assert!(!bin.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -8,10 +8,10 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{
     DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DWM_SYSTEMBACKDROP_TYPE,
     DWM_WINDOW_CORNER_PREFERENCE, DWMSBT_AUTO, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TABBEDWINDOW,
-    DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND, DWMWCP_ROUND,
-    DWMWCP_ROUNDSMALL, DwmEnableBlurBehindWindow, DwmExtendFrameIntoClientArea,
-    DwmSetWindowAttribute,
+    DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_SYSTEMBACKDROP_TYPE,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT,
+    DWMWCP_DONOTROUND, DWMWCP_ROUND, DWMWCP_ROUNDSMALL, DwmEnableBlurBehindWindow,
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
     BLACKNESS, CreateRectRgn, DeleteObject, GetDC, PatBlt, ReleaseDC,
@@ -172,6 +172,24 @@ pub fn set_corner_preference(hwnd: WindowHandle, preference: CornerPreference) -
         )
     }
     .map_err(|err| CoreError::from_windows("DwmSetWindowAttribute(WINDOW_CORNER_PREFERENCE)", &err))
+}
+
+/// Removes the thin line Windows draws around `hwnd`, for a window that draws its own shape.
+///
+/// # Errors
+/// Returns [`CoreError::Win32`] if `DwmSetWindowAttribute` fails.
+pub fn hide_border(hwnd: WindowHandle) -> Result<()> {
+    let value = DWMWA_COLOR_NONE;
+    // SAFETY: `value` is a 4-byte `COLORREF`.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd.as_hwnd(),
+            DWMWA_BORDER_COLOR,
+            (&raw const value).cast(),
+            4,
+        )
+    }
+    .map_err(|err| CoreError::from_windows("DwmSetWindowAttribute(BORDER_COLOR)", &err))
 }
 
 /// Enables or disables Windows immersive dark mode (`DWMWA_USE_IMMERSIVE_DARK_MODE`) on `hwnd`.

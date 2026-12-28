@@ -4,6 +4,8 @@
 
 pub mod assets;
 pub mod backdrop;
+pub mod behind;
+pub mod film;
 pub mod glass_renderer;
 pub mod icons;
 pub mod shader;
@@ -18,7 +20,11 @@ pub use assets::{
     search_icon_handle,
 };
 pub use backdrop::{BackdropPreset, BackdropTexture};
-pub use glass_renderer::{GlassSurfaceSpec, SurfaceMode, backdrop_wallpaper, draw_glass};
+pub use film::{FilmFrame, film};
+pub use glass_renderer::{
+    GlassSurfaceSpec, SurfaceMode, backdrop_wallpaper, draw_glass, glass_surface,
+};
+pub use iced_wgpu::window::compositor::{draw_all, draw_once, draw_only, is_copied, is_software};
 pub use icons::{Icon, icon_for_action};
 pub use shader::{CanvasState, LiquidGlassCanvas, liquid_glass_canvas};
 pub use spring::Spring;
@@ -28,8 +34,9 @@ pub use tokens::{
 };
 pub use widgets::{
     BadgeTone, ButtonVariant, GlassButton, GlassContextMenu, GlassInput, GlassPanel,
-    GlassProgressBar, GlassSegmented, GlassSlider, GlassToggle, SEARCH_INPUT_ID, badge, button,
-    context_menu, context_menu_size, glass_elevated, glass_panel, glass_recessed, nav_item,
-    progress_bar, search_input, segmented, separator, separator_vertical, slider, text_input,
-    text_width, toggler, window_controls, window_surface,
+    GlassProgressBar, GlassSegmented, GlassSlider, GlassToggle, MapScreen, SEARCH_INPUT_ID, Scene,
+    SceneLayer, Shape, Spinner, badge, button, context_menu, context_menu_size, fit,
+    glass_elevated, glass_panel, glass_recessed, inline_input, nav_item, progress_bar,
+    resize_frame, scene, screen_map, search_input, segmented, separator, separator_vertical, shift,
+    slider, spinner, text_input, text_width, toggler, waveform, window_controls, window_surface,
 };

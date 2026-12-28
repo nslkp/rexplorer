@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use clap::ValueEnum;
 use rexplorer_core::i18n::{Label, SetupStrings};
-use rexplorer_core::service;
+use rexplorer_core::{admin, service};
 
 /// One installable option.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
@@ -46,10 +46,14 @@ impl Component {
 
     /// Whether the option can really be installed.
     ///
-    /// The other programs are still empty: making one of them the Windows shell or Task Manager
-    /// would leave a black screen. Each is added here once it is written and tested in a VM.
-    pub const fn is_ready(self) -> bool {
-        matches!(self, Self::RestorePoint | Self::Debloat)
+    /// The Task Manager is still empty. What gets injected into Windows is only for virtual
+    /// machines until its whole installation and its rollback are tested there.
+    pub fn is_ready(self) -> bool {
+        match self {
+            Self::RestorePoint | Self::Debloat | Self::Shell | Self::ContextMenu => true,
+            Self::Service | Self::Windows | Self::Logon => admin::is_virtual_machine(),
+            Self::TaskManager => false,
+        }
     }
 
     const fn requires(self) -> Option<Self> {
@@ -149,6 +153,9 @@ impl Selection {
     pub fn files(&self) -> Vec<&'static str> {
         let mut files = vec![service::SETUP_EXE_NAME];
         for (component, name) in [
+            (Component::Shell, service::SHELL_EXE_NAME),
+            (Component::Shell, service::FILES_EXE_NAME),
+            (Component::Shell, service::SETTINGS_EXE_NAME),
             (Component::TaskManager, service::TASKMGR_EXE_NAME),
             (Component::Service, service::SERVICE_EXE_NAME),
             (Component::Windows, service::DWM_DLL_NAME),
@@ -219,8 +226,13 @@ mod tests {
 
     #[test]
     fn real_installs_never_preselect_unfinished_programs() {
-        assert_eq!(Selection::recommended(false).first_not_ready(), None);
-        assert!(!Selection::recommended(false).contains(Component::Shell));
+        let selection = Selection::recommended(false);
+        assert_eq!(selection.first_not_ready(), None);
+        assert!(selection.contains(Component::Shell));
+        assert!(!selection.contains(Component::TaskManager));
+        for injected in [Component::Service, Component::Windows, Component::Logon] {
+            assert_eq!(selection.contains(injected), admin::is_virtual_machine());
+        }
     }
 
     #[test]

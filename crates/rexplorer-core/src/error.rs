@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use thiserror::Error;
+use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
 
 /// Unified result alias for `rexplorer-core`.
 pub type Result<T> = std::result::Result<T, CoreError>;
@@ -41,6 +42,10 @@ pub enum CoreError {
     #[error("failed to create Windows restore point (Win32 error {code}): {message}")]
     RestorePointFailed { code: u32, message: String },
 
+    /// System Protection is turned off in Windows, which then refuses any restore point.
+    #[error("System Protection is turned off in Windows")]
+    RestoreDisabled,
+
     /// Expected backup file was not found on disk.
     #[error("backup file not found: {0}")]
     BackupNotFound(PathBuf),
@@ -59,6 +64,12 @@ pub enum CoreError {
 }
 
 impl CoreError {
+    /// Whether Windows refused a Win32 call for lack of rights.
+    #[must_use]
+    pub const fn is_access_denied(&self) -> bool {
+        matches!(self, Self::Win32 { code, .. } if *code == ERROR_ACCESS_DENIED.0)
+    }
+
     /// Builds a [`CoreError::Win32`] from a [`windows::core::Error`].
     #[must_use]
     pub fn from_windows(context: &'static str, err: &windows::core::Error) -> Self {

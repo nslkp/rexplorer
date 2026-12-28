@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use iced::widget::{column, container, mouse_area, row, scrollable, space, stack, svg, text};
 use iced::window::Direction;
-use iced::{Alignment, Element, Length, Padding, Size, Subscription, Task, Theme, mouse, window};
+use iced::{Alignment, Element, Length, Padding, Size, Subscription, Task, Theme, window};
 use rexplorer_core::context_menu::{
     ActionId, ContextTarget, MenuAction, MenuItem, default_items_for_target,
 };
@@ -19,8 +19,8 @@ use rexplorer_ui::{
     BackdropPreset, BackdropTexture, BadgeTone, ButtonVariant, DesignTokens, Icon, ResolvedTheme,
     Spacing, Typography, backdrop_wallpaper, badge, button, context_menu, glass_panel,
     liquid_glass_canvas, logo_svg_handle, nav_item, progress_bar, rasterize_logo_rgba,
-    scrollable_style, search_input, segmented, separator, separator_vertical, slider, text_input,
-    to_iced_theme, toggler, window_controls, window_effects, window_style,
+    resize_frame, scrollable_style, search_input, segmented, separator, separator_vertical, slider,
+    text_input, to_iced_theme, toggler, window_controls, window_effects, window_style,
 };
 
 const MATERIALS: [BackdropType; 4] = [
@@ -31,7 +31,6 @@ const MATERIALS: [BackdropType; 4] = [
 ];
 const SIDEBAR_WIDTH: f32 = 212.0;
 const CONTENT_WIDTH: f32 = 720.0;
-const RESIZE_GRIP: f32 = 5.0;
 
 fn main() -> iced::Result {
     if std::env::var_os("RUST_LOG").is_some() {
@@ -340,7 +339,10 @@ impl Gallery {
         if t.backdrop.is_some() {
             layers = layers.push(backdrop_wallpaper(t));
         }
-        layers.push(window).push(resize_frame()).into()
+        layers
+            .push(window)
+            .push(resize_frame(Message::Resize))
+            .into()
     }
 
     fn sidebar(&self) -> Element<'_, Message> {
@@ -745,42 +747,4 @@ impl Gallery {
 
 fn label(content: &str) -> iced::widget::Text<'_> {
     text(content).size(Typography::BODY)
-}
-
-/// Invisible grips restoring edge resizing on the undecorated window.
-fn resize_frame<'a>() -> Element<'a, Message> {
-    let grip = |direction, interaction, width, height| {
-        mouse_area(space().width(width).height(height))
-            .interaction(interaction)
-            .on_press(Message::Resize(direction))
-    };
-    let edge = Length::Fixed(RESIZE_GRIP);
-    let fill = Length::Fill;
-    let (nwse, nesw) = (
-        mouse::Interaction::ResizingDiagonallyDown,
-        mouse::Interaction::ResizingDiagonallyUp,
-    );
-    let (ew, ns) = (
-        mouse::Interaction::ResizingHorizontally,
-        mouse::Interaction::ResizingVertically,
-    );
-    column![
-        row![
-            grip(Direction::NorthWest, nwse, edge, edge),
-            grip(Direction::North, ns, fill, edge),
-            grip(Direction::NorthEast, nesw, edge, edge),
-        ],
-        row![
-            grip(Direction::West, ew, edge, fill),
-            space::horizontal(),
-            grip(Direction::East, ew, edge, fill),
-        ]
-        .height(fill),
-        row![
-            grip(Direction::SouthWest, nesw, edge, edge),
-            grip(Direction::South, ns, fill, edge),
-            grip(Direction::SouthEast, nwse, edge, edge),
-        ],
-    ]
-    .into()
 }

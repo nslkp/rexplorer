@@ -21,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, w};
 
+use crate::appearance;
 use crate::backup::RegistryTarget;
 use crate::dwm::{self, BackdropType, CornerPreference, WindowHandle};
 use crate::error::{CoreError, Result};
@@ -272,6 +273,8 @@ pub fn tracked_registry_targets() -> Vec<RegistryTarget> {
         RegistryTarget::new(Hive::Hkcu, DWM_REG_SUBKEY, "AccentColorInactive"),
         RegistryTarget::new(Hive::Hkcu, DWM_REG_SUBKEY, "EnableWindowColorization"),
         RegistryTarget::new(Hive::Hkcu, PERSONALIZE_REG_SUBKEY, "EnableTransparency"),
+        RegistryTarget::new(Hive::Hkcu, PERSONALIZE_REG_SUBKEY, appearance::APPS_LIGHT),
+        RegistryTarget::new(Hive::Hkcu, PERSONALIZE_REG_SUBKEY, appearance::SYSTEM_LIGHT),
     ]
 }
 

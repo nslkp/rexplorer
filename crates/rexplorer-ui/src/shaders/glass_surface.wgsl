@@ -150,6 +150,7 @@ fn refracted_backdrop(
     window_uv: vec2<f32>,
     viewport_size: vec2<f32>,
     centered: vec2<f32>,
+    half_size: vec2<f32>,
     n2d: vec2<f32>,
     rim_t: f32,
     is_recessed: bool,
@@ -161,14 +162,23 @@ fn refracted_backdrop(
     let tex_aspect = u.extra.w;
 
     let gain = select(select(30.0, 40.0, is_droplet), -8.0, is_recessed);
-    let bend_px = -n2d * pow(rim_t, 2.0) * gain * refraction - centered * 0.02 * refraction;
+    // Slight magnification, bounded by the short side: on a long bar, what is behind would show
+    // far from its place.
+    let reach = vec2<f32>(min(half_size.x, half_size.y));
+    let swell = clamp(centered, -reach, reach) * 0.02;
+    let bend_px = -(n2d * pow(rim_t, 2.0) * gain + swell) * refraction;
     let uv = window_uv + bend_px / viewport_size;
     let chroma_uv = n2d * pow(rim_t, 1.8) * 5.0 * dispersion / viewport_size;
     let blur_px = blur * 10.0 * mix(1.0, 0.3, rim_t);
 
+    let middle = sample_blurred(uv, blur_px, viewport_size, tex_aspect);
+    // Away from the rim, the three colors come from the same place.
+    if max(abs(n2d.x), abs(n2d.y)) * pow(rim_t, 1.8) * 5.0 * dispersion < 0.1 {
+        return middle;
+    }
     return vec3<f32>(
         sample_blurred(uv + chroma_uv, blur_px, viewport_size, tex_aspect).r,
-        sample_blurred(uv, blur_px, viewport_size, tex_aspect).g,
+        middle.g,
         sample_blurred(uv - chroma_uv, blur_px, viewport_size, tex_aspect).b,
     );
 }
@@ -247,7 +257,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     var c = vec4<f32>(u.tint.rgb, 0.0);
     if has_backdrop {
         c = vec4<f32>(
-            refracted_backdrop(window_uv, viewport_size, centered, n2d, rim_t, is_recessed, is_droplet),
+            refracted_backdrop(window_uv, viewport_size, centered, half_size, n2d, rim_t, is_recessed, is_droplet),
             1.0,
         );
     }

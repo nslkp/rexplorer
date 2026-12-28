@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Foundation::{ERROR_SERVICE_DISABLED, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Restore::{
     BEGIN_SYSTEM_CHANGE, END_SYSTEM_CHANGE, MAX_DESC_W, MODIFY_SETTINGS, RESTOREPOINTINFOW,
     SRSetRestorePointW, STATEMGRSTATUS,
@@ -106,6 +106,7 @@ pub fn default_tracked_targets() -> Vec<RegistryTarget> {
     let mut targets = vec![
         // Active Windows shell
         RegistryTarget::new(Hive::Hklm, WINLOGON_SUBKEY, WINLOGON_SHELL_VALUE),
+        crate::takeover::tracked_registry_target(),
         // Welcome screen shown once after the restart
         RegistryTarget::new(Hive::Hkcu, RUN_ONCE_SUBKEY, RUN_ONCE_WELCOME_VALUE),
         // Windows widgets / feeds & taskbar bloat policies
@@ -163,7 +164,8 @@ pub fn default_tracked_targets() -> Vec<RegistryTarget> {
 /// Returns the Windows restore point sequence number on success.
 ///
 /// # Errors
-/// Returns [`CoreError::ElevationRequired`] if not running elevated, or
+/// Returns [`CoreError::ElevationRequired`] if not running elevated,
+/// [`CoreError::RestoreDisabled`] if System Protection is turned off, or
 /// [`CoreError::RestorePointFailed`] if Windows rejects the restore point request.
 pub fn create_restore_point(description: &str) -> Result<i64> {
     if !admin::is_elevated()? {
@@ -195,11 +197,7 @@ pub fn create_restore_point(description: &str) -> Result<i64> {
     let sequence = status.llSequenceNumber;
 
     if !begin_ok.as_bool() || begin_err != ERROR_SUCCESS {
-        let message = std::io::Error::from_raw_os_error(begin_err.0.cast_signed()).to_string();
-        return Err(CoreError::RestorePointFailed {
-            code: begin_err.0,
-            message,
-        });
+        return Err(restore_point_error(begin_err));
     }
 
     let end_info = RESTOREPOINTINFOW {
@@ -215,11 +213,7 @@ pub fn create_restore_point(description: &str) -> Result<i64> {
     let end_err = end_status.nStatus;
 
     if !end_ok.as_bool() || end_err != ERROR_SUCCESS {
-        let message = std::io::Error::from_raw_os_error(end_err.0.cast_signed()).to_string();
-        return Err(CoreError::RestorePointFailed {
-            code: end_err.0,
-            message,
-        });
+        return Err(restore_point_error(end_err));
     }
 
     tracing::info!(
@@ -228,6 +222,17 @@ pub fn create_restore_point(description: &str) -> Result<i64> {
         "Created Windows System Restore point"
     );
     Ok(sequence)
+}
+
+/// Tells System Protection being turned off, which the user can fix, from any other refusal.
+fn restore_point_error(error: WIN32_ERROR) -> CoreError {
+    if error == ERROR_SERVICE_DISABLED {
+        return CoreError::RestoreDisabled;
+    }
+    CoreError::RestorePointFailed {
+        code: error.0,
+        message: std::io::Error::from_raw_os_error(error.0.cast_signed()).to_string(),
+    }
 }
 
 /// Captures the current Windows `Winlogon\Shell` and tracked registry values without modifying
@@ -395,6 +400,18 @@ pub fn archive_baseline() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protection_turned_off_is_told_apart_from_other_refusals() {
+        assert!(matches!(
+            restore_point_error(ERROR_SERVICE_DISABLED),
+            CoreError::RestoreDisabled
+        ));
+        assert!(matches!(
+            restore_point_error(WIN32_ERROR(5)),
+            CoreError::RestorePointFailed { code: 5, .. }
+        ));
+    }
 
     #[test]
     fn round_trips_backup_json() {
